@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { 
   Clock, AlertCircle, Package, CheckCircle, XCircle, Search, Filter, Eye, Edit, Trash2, 
-  ChevronLeft, ChevronRight, Globe, Mail, CreditCard, Send
+  ChevronLeft, ChevronRight, Globe, Mail, CreditCard, Send, Download
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import axios from 'axios';
@@ -34,6 +34,8 @@ const Orders = () => {
   const [orderDetails, setOrderDetails] = useState({});
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [selectedImages, setSelectedImages] = useState({});
+  const [recordMonth, setRecordMonth] = useState(format(new Date(), 'yyyy-MM'));
+  const [recordLoading, setRecordLoading] = useState(false);
   
   const getAuthAxios = () => {
     const adminToken = localStorage.getItem('adminToken');
@@ -102,6 +104,28 @@ const Orders = () => {
       const errorMessage = err.response?.data?.error || defaultMessage;
       setError(errorMessage);
       toast.error(errorMessage);
+    }
+  };
+  
+  const downloadMonthlyRecord = async (e) => {
+    e.preventDefault();
+    try {
+      setRecordLoading(true);
+      const response = await getAuthAxios().get('/api/admin/monthly-record', {
+        params: { month: recordMonth },
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `TiaBrand-orders-${recordMonth}.pdf`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      console.error('Monthly record error:', err);
+      toast.error("Couldn't create the PDF. Please try again.");
+    } finally {
+      setRecordLoading(false);
     }
   };
   
@@ -470,6 +494,29 @@ const Orders = () => {
             </div>
           </div>
         </div>
+        <form onSubmit={downloadMonthlyRecord} className="flex flex-wrap items-end gap-3 mb-6">
+          <div>
+            <label htmlFor="record-month" className="block text-sm font-medium text-gray-700 mb-1 font-Jost">Monthly record</label>
+            <input
+              id="record-month"
+              type="month"
+              required
+              min="2025-09"
+              max={format(new Date(), 'yyyy-MM')}
+              value={recordMonth}
+              onChange={(e) => setRecordMonth(e.target.value)}
+              className="px-3 h-11 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-Jost"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={recordLoading}
+            className="h-11 px-4 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2 font-Jost"
+          >
+            <Download className="w-4 h-4" />
+            {recordLoading ? 'Creating PDF...' : 'Download PDF'}
+          </button>
+        </form>
         {filteredOrders.length === 0 ? (
           <div className="text-center py-8"><p className="text-gray-500 font-Jost">No orders found.</p></div>
         ) : (

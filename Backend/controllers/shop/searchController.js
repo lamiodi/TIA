@@ -206,8 +206,20 @@ export const searchProducts = async (req, res) => {
       allow_preorder: row.allow_preorder
     }));
     
-    // Combine results
-    const searchResults = [...products, ...bundles];
+    // 0 = Available/in-stock, 1 = Out-of-stock pre-order, 2 = Sold out
+    const getAvailabilityRank = (item) => {
+      if (!item?.is_product) return 0;
+      const sizes = item.sizes;
+      const isOutOfStock = Array.isArray(sizes) && sizes.length > 0 &&
+        sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
+      if (!isOutOfStock) return 0;
+      return item.allow_preorder ? 1 : 2;
+    };
+
+    // Combine results and keep available items above pre-order and sold-out items
+    const searchResults = [...products, ...bundles].sort(
+      (a, b) => getAvailabilityRank(a) - getAvailabilityRank(b)
+    );
     
     return res.status(200).json(searchResults);
   } catch (err) {

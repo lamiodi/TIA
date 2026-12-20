@@ -5,6 +5,8 @@ import { Loader2, CheckCircle, AlertCircle, RefreshCw, ArrowLeft, UserPlus, Mail
 import { toast } from 'react-toastify';
 import Navbar2 from '../components/Navbar2';
 import Footer from '../components/Footer';
+import UkBankTransferDetails from '../components/UkBankTransferDetails';
+import { isAwaitingUkTransfer } from '../utils/ukBankTransfer';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
 
@@ -121,8 +123,8 @@ const ThankYou = () => {
           setOrder(orderData);
           console.log('✅ Guest order verified:', orderData);
           
-          // If payment is still pending, start polling with guest verification
-          if (orderData.payment_status === 'pending') {
+          // If payment is still pending (and not a manual UK bank transfer), start polling with guest verification
+          if (orderData.payment_status === 'pending' && !isAwaitingUkTransfer(orderData)) {
             startPolling(null); // Pass null token for guest polling
           }
           
@@ -139,8 +141,8 @@ const ThankYou = () => {
       setOrder(orderData);
       console.log('✅ Order verified:', orderData);
       
-      // If payment is still pending, start polling
-      if (orderData.payment_status === 'pending') {
+      // If payment is still pending (and not a manual UK bank transfer), start polling
+      if (orderData.payment_status === 'pending' && !isAwaitingUkTransfer(orderData)) {
         startPolling(token);
       }
       
@@ -229,8 +231,9 @@ const ThankYou = () => {
     return `${order.total} ${order.currency}`;
   };
 
+  const awaitingUkTransfer = isAwaitingUkTransfer(order);
   const isInternational = order && order.shipping_country !== 'Nigeria';
-  const hasUpfrontShipping = !isInternational || Number(order?.shipping_fee) > 0 || !!order?.delivery_fee_paid;
+  const hasUpfrontShipping = !isInternational || Number(order?.shipping_cost) > 0 || Number(order?.shipping_fee) > 0 || !!order?.delivery_fee_paid;
 
   if (loading) {
     return (
@@ -411,12 +414,14 @@ const ThankYou = () => {
         <div className="text-center">
           <CheckCircle className="h-12 w-12 md:h-16 md:w-16 text-green-600 mx-auto mb-4" />
           <h2 className="text-2xl md:text-3xl font-bold text-Primarycolor mb-4 font-Manrope">
-            {isInternational && !hasUpfrontShipping
-              ? 'Order Received - Delivery Fee Pending'
-              : 'Order Confirmed'}
+            {awaitingUkTransfer
+              ? 'Order Received - Awaiting Your Transfer'
+              : isInternational && !hasUpfrontShipping
+                ? 'Order Received - Delivery Fee Pending'
+                : 'Order Confirmed'}
           </h2>
           
-          {order && order.payment_status === 'pending' && (
+          {order && order.payment_status === 'pending' && !awaitingUkTransfer && (
             <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4 mb-6 max-w-2xl mx-auto">
               <div className="flex">
                 <div className="flex-shrink-0">
@@ -431,6 +436,8 @@ const ThankYou = () => {
             </div>
           )}
           
+          {awaitingUkTransfer && <UkBankTransferDetails order={order} />}
+
           {/* Enhanced Account Conversion Banner for Temporary Users */}
           {showConvertOption && (
             <div className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl p-1 mb-8 max-w-2xl lg:max-w-4xl xl:max-w-5xl mx-auto">
@@ -477,7 +484,9 @@ const ThankYou = () => {
           
           <div className="max-w-2xl lg:max-w-4xl xl:max-w-5xl mx-auto">
             <p className="text-sm md:text-base text-Accent mb-4 font-Jost">
-              {isInternational && !hasUpfrontShipping
+              {awaitingUkTransfer
+                ? 'Thank you for your order! We\'ll start preparing it once your transfer arrives.'
+                : isInternational && !hasUpfrontShipping
                 ? 'Thank you for your order! We will send you a delivery fee quote for your international order soon.'
                 : 'Thank you for your order! You\'ll receive a confirmation email soon.'}
             </p>
@@ -520,7 +529,7 @@ const ThankYou = () => {
                   <p className={`text-sm md:text-base font-medium ${
                     hasUpfrontShipping ? 'text-green-600' : 'text-yellow-600'
                   } font-Jost`}>
-                    {hasUpfrontShipping ? 'Paid with Order' : 'Pending Quote'}
+                    {awaitingUkTransfer ? 'Included in Total' : hasUpfrontShipping ? 'Paid with Order' : 'Pending Quote'}
                   </p>
                 </div>
               )}

@@ -91,27 +91,38 @@ const SearchResults = () => {
     fetchSearchResults();
   }, [fetchSearchResults]);
 
+  // 0 = Available/in-stock, 1 = Out-of-stock pre-order, 2 = Sold out
+  const getAvailabilityRank = useCallback((product) => {
+    if (!product?.is_product) return 0;
+    const sizes = product.sizes || [];
+    const isOutOfStock = Array.isArray(sizes) && sizes.length > 0 &&
+      sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
+    if (!isOutOfStock) return 0;
+    return product.allow_preorder ? 1 : 2;
+  }, []);
+
   const filteredProducts = useMemo(() => {
     let filtered = [...products];
-    
-    switch (sortBy) {
-      case 'price-low':
-        filtered.sort((a, b) => (a.price || 0) - (b.price || 0));
-        break;
-      case 'price-high':
-        filtered.sort((a, b) => (b.price || 0) - (a.price || 0));
-        break;
-      case 'name':
-        filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-        break;
-      case 'newest':
-        filtered.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-        break;
-      default:
-        break;
-    }
+
+    filtered.sort((a, b) => {
+      const rankDiff = getAvailabilityRank(a) - getAvailabilityRank(b);
+      if (rankDiff !== 0) return rankDiff;
+
+      switch (sortBy) {
+        case 'price-low':
+          return (a.price || 0) - (b.price || 0);
+        case 'price-high':
+          return (b.price || 0) - (a.price || 0);
+        case 'name':
+          return (a.name || '').localeCompare(b.name || '');
+        case 'newest':
+          return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+        default:
+          return 0;
+      }
+    });
     return filtered;
-  }, [products, sortBy]);
+  }, [products, sortBy, getAvailabilityRank]);
 
   const displayedProducts = useMemo(() => {
     return filteredProducts.slice(0, page * itemsPerPage);

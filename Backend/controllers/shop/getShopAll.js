@@ -157,19 +157,33 @@ export const getShopAll = async (req, res) => {
     // Combine
     const allItems = [...formattedProducts, ...formattedBundles];
 
-    // Sort: New Releases -> Featured (Espresso Martini) -> Creation date (newest first)
+    // 0 = Available/in-stock, 1 = Out-of-stock pre-order, 2 = Sold out
+    const getAvailabilityRank = (item) => {
+      if (!item?.is_product) return 0;
+      const sizes = item.sizes;
+      const isOutOfStock = Array.isArray(sizes) && sizes.length > 0 &&
+        sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
+      if (!isOutOfStock) return 0;
+      return item.allow_preorder ? 1 : 2;
+    };
+
+    // Sort: Availability (In-stock -> Pre-order -> Sold out) -> New Releases -> Featured (Espresso Martini) -> Creation date (newest first)
     allItems.sort((a, b) => {
-      // 1. New Release Priority
+      // 1. Availability Priority
+      const rankDiff = getAvailabilityRank(a) - getAvailabilityRank(b);
+      if (rankDiff !== 0) return rankDiff;
+
+      // 2. New Release Priority
       if (a.is_new_release && !b.is_new_release) return -1;
       if (!a.is_new_release && b.is_new_release) return 1;
 
-      // 2. Featured priority: Espresso Martini
+      // 3. Featured priority: Espresso Martini
       const aIsEspresso = (a.name || '').toLowerCase().includes('espresso martini');
       const bIsEspresso = (b.name || '').toLowerCase().includes('espresso martini');
       if (aIsEspresso && !bIsEspresso) return -1;
       if (!aIsEspresso && bIsEspresso) return 1;
 
-      // 3. Creation Date (Newest first)
+      // 4. Creation Date (Newest first)
       return new Date(b.created_at) - new Date(a.created_at);
     });
 

@@ -30,6 +30,7 @@ import emailRoutes from "./routes/email.js";
 import giftCardRoutes from "./routes/giftCardRoutes.js";
 
 import { cleanupOldOrders } from "./utils/cleanupOrders.js";
+import { startMonthlyRecords } from "./utils/monthlyRecord.js";
 
 dotenv.config();
 EventEmitter.defaultMaxListeners = 40;
@@ -133,4 +134,5 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
   ensurePerformanceIndexes();
+  startMonthlyRecords();
 });

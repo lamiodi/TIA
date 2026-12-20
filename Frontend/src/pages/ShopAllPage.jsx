@@ -9,8 +9,6 @@ import { CurrencyContext } from '../pages/CurrencyContext';
 import { Ban, ChevronDown } from 'lucide-react';
 import giftCardImage from '../assets/images/GiftCardImage.png';
 import imgWhite from '../assets/im/IMG_6222.PNG';
-import imgBlack from '../assets/im/IMG_6254.PNG';
-import imgGrey from '../assets/im/IMG_6255.PNG';
 import { getCardImageUrl, optimizeCloudinaryVideoUrl } from '../utils/imageUtils';
 
 // Hook to update meta tags dynamically
@@ -236,68 +234,58 @@ const ShopAllPage = () => {
     return Array.isArray(sizes) && sizes.length > 0 && sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
   }, []);
 
+  // 0 = Available/in-stock, 1 = Out-of-stock pre-order, 2 = Sold out
+  const getAvailabilityRank = useCallback((product) => {
+    if (!isProductSoldOut(product)) return 0;
+    return product.allow_preorder ? 1 : 2;
+  }, [isProductSoldOut]);
+
   // Filter products based on sub-filter (Logic simplified since sub-filters removed)
   const filteredProducts = useMemo(() => {
     let filtered = [...products];
 
-    // Sort Logic
-    switch (sortBy) {
-      case 'price-low':
-        filtered.sort((a, b) => a.price - b.price);
-        break;
-      case 'price-high':
-        filtered.sort((a, b) => b.price - a.price);
-        break;
-      case 'name':
-        filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-        break;
-      case 'newest':
-        filtered.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-        break;
-      default:
-        // Default sort: 
-        // 1. New Releases (top priority)
-        // 2. Available Products (standard)
-        // 3. Priority: Espresso Martini
-        // 4. Gift Cards
-        // 5. Briefs priority if 'ALL' filter
-        // 6. Creation date (Newest first)
-        
-        filtered.sort((a, b) => {
-             // 1. New Release Priority (always show new releases at top)
-             if (a.is_new_release && !b.is_new_release) return -1;
-             if (!a.is_new_release && b.is_new_release) return 1;
+    // Sort Logic: always place available items first, pre-order second, sold out last
+    filtered.sort((a, b) => {
+      const rankDiff = getAvailabilityRank(a) - getAvailabilityRank(b);
+      if (rankDiff !== 0) return rankDiff;
 
-             // Check Sold Out status (Treat Pre-order as Available)
-             const aSoldOut = isProductSoldOut(a) && !a.allow_preorder;
-             const bSoldOut = isProductSoldOut(b) && !b.allow_preorder;
+      switch (sortBy) {
+        case 'price-low':
+          return a.price - b.price;
+        case 'price-high':
+          return b.price - a.price;
+        case 'name':
+          return (a.name || '').localeCompare(b.name || '');
+        case 'newest':
+          return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+        default:
+          // Default secondary sort within the same availability tier:
+          // 1. New Releases (top priority)
+          // 2. Priority: Espresso Martini
+          // 3. Gift Cards
+          // 4. Briefs priority if 'ALL' filter
+          // 5. Creation date (Newest first)
+          if (a.is_new_release && !b.is_new_release) return -1;
+          if (!a.is_new_release && b.is_new_release) return 1;
 
-             // If one is sold out and the other isn't, available (or pre-order) comes first
-             if (aSoldOut && !bSoldOut) return 1;
-             if (!aSoldOut && bSoldOut) return -1;
+          const aIsEspresso = (a.name || '').toLowerCase().includes('espresso martini');
+          const bIsEspresso = (b.name || '').toLowerCase().includes('espresso martini');
+          if (aIsEspresso && !bIsEspresso) return -1;
+          if (!aIsEspresso && bIsEspresso) return 1;
 
-             // Priority: Espresso Martini
-             const aIsEspresso = (a.name || '').toLowerCase().includes('espresso martini');
-             const bIsEspresso = (b.name || '').toLowerCase().includes('espresso martini');
-             if (aIsEspresso && !bIsEspresso) return -1;
-             if (!aIsEspresso && bIsEspresso) return 1;
+          if (a.is_gift_card && !b.is_gift_card) return -1;
+          if (!a.is_gift_card && b.is_gift_card) return 1;
 
-             // Gift Cards
-             if (a.is_gift_card && !b.is_gift_card) return -1;
-             if (!a.is_gift_card && b.is_gift_card) return 1;
+          if (currentFilter === 'ALL') {
+            const aBrief = isBrief(a);
+            const bBrief = isBrief(b);
+            if (aBrief && !bBrief) return -1;
+            if (!aBrief && bBrief) return 1;
+          }
 
-             // Fallback to Briefs logic if 'ALL' filter
-             if (currentFilter === 'ALL') {
-                const aBrief = isBrief(a);
-                const bBrief = isBrief(b);
-                if (aBrief && !bBrief) return -1;
-                if (!aBrief && bBrief) return 1;
-             }
-             
-             return new Date(b.created_at || 0) - new Date(a.created_at || 0);
-        });
-        break;
-    }
+          return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+      }
+    });
 
     // Restriction: "His and Hers" products should ONLY appear in 'ALL' filter
     // if (currentFilter !== 'ALL') {
@@ -305,16 +293,16 @@ const ShopAllPage = () => {
     // }
 
     return filtered;
-  }, [products, sortBy, currentFilter, isBrief]);
+  }, [products, sortBy, currentFilter, isBrief, getAvailabilityRank]);
 
   const displayedProducts = useMemo(() => {
     let baseProducts = filteredProducts.slice(0, page * itemsPerPage);
     
-    // Find the first valid bundle ID to use for our promo cards
+    // Find the first valid bundle ID to use for our promo card
     const bundleProduct = products.find(p => !p.is_product && p.bundle_types);
     const bundleId = bundleProduct ? bundleProduct.id : '';
     
-    // Create the 3 promo cards
+    // Keep only the All White 5-in-1 promo card
     const promoCards = bundleId ? [
       {
         id: bundleId,
@@ -325,40 +313,20 @@ const ShopAllPage = () => {
         image: imgWhite,
         is_product: false,
         bundle_types: ['5-in-1']
-      },
-      {
-        id: bundleId,
-        is_promo: true,
-        preloadColor: 'Black',
-        name: '5-in-1 Premium Boxers – All Black',
-        price: '98000',
-        image: imgBlack,
-        is_product: false,
-        bundle_types: ['5-in-1']
-      },
-      {
-        id: bundleId,
-        is_promo: true,
-        preloadColor: 'Grey',
-        name: '5-in-1 Premium Boxers – All Grey',
-        price: '98000',
-        image: imgGrey,
-        is_product: false,
-        bundle_types: ['5-in-1']
       }
     ] : [];
 
     // Only inject on page 1, and only if filter is ALL or 5 IN 1
     if (page === 1 && promoCards.length > 0 && (currentFilter === 'ALL' || currentFilter === '5 IN 1')) {
-      const newReleases = baseProducts.filter(p => p.is_new_release);
-      const otherProducts = baseProducts.filter(p => !p.is_new_release);
-      return [...newReleases, ...promoCards, ...otherProducts];
+      const availableNewReleases = baseProducts.filter(p => p.is_new_release && getAvailabilityRank(p) === 0);
+      const otherProducts = baseProducts.filter(p => !(p.is_new_release && getAvailabilityRank(p) === 0));
+      return [...availableNewReleases, ...promoCards, ...otherProducts];
     }
     
     return baseProducts;
-  }, [filteredProducts, page, products, currentFilter]);
+  }, [filteredProducts, page, products, currentFilter, getAvailabilityRank]);
 
-  const hasMoreProducts = displayedProducts.length < filteredProducts.length;
+  const hasMoreProducts = page * itemsPerPage < filteredProducts.length;
 
   const handlePrimaryFilterChange = (filter) => {
     if (filter === currentFilter) return;

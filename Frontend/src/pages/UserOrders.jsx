@@ -4,6 +4,8 @@ import axios from 'axios';
 import { Package, ChevronDown, ChevronUp, X, AlertCircle } from 'lucide-react';
 import Navbar2 from '../components/Navbar2';
 import Footer from '../components/Footer';
+import UkBankTransferDetails from '../components/UkBankTransferDetails';
+import { isAwaitingUkTransfer } from '../utils/ukBankTransfer';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
 import { getThumbnailUrl } from '../utils/imageUtils';
@@ -233,6 +235,8 @@ const UserOrders = () => {
                 </button>
               </div>
               <div className="space-y-6">
+                {isAwaitingUkTransfer(selectedOrder) && <UkBankTransferDetails order={selectedOrder} />}
+
                 {/* Order Summary */}
                 <div>
                   <h3 className="text-lg font-medium text-gray-900 font-Manrope">Order Summary</h3>

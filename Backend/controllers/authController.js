@@ -308,35 +308,60 @@ export const updateUserFirstOrder = async (req, res) => {
 
 // Add this to your auth controller
 export const createTemporaryUser = async (req, res) => {
-  try {
-    const { name, email, phone_number } = req.body;
-    
-    // Validate input
-    if (!name || !email || !phone_number) {
-      return res.status(400).json({ error: 'Name, email, and phone number are required' });
-    }
-    
-    // Split name into first and last name
-    const nameParts = name.trim().split(' ');
-    const first_name = nameParts[0] || '';
-    const last_name = nameParts.slice(1).join(' ') || '';
-    
-    // Check if there's an existing temporary user with the same email AND phone number
-    const [existingTemporaryUser] = await sql`
-      SELECT id, first_name, last_name, email, phone_number, is_temporary, first_order 
-      FROM users 
-      WHERE email = ${email} AND phone_number = ${phone_number} AND is_temporary = TRUE
+  const { name, email, phone_number } = req.body || {};
+
+  // Normalize and validate input
+  const trimmedName = String(name || '').trim();
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const trimmedPhone = String(phone_number || '').trim();
+
+  if (!trimmedName || !normalizedEmail || !trimmedPhone) {
+    return res.status(400).json({ error: 'Name, email, and phone number are required' });
+  }
+
+  // Split name into first and last name
+  const nameParts = trimmedName.split(/\s+/);
+  const first_name = nameParts[0] || '';
+  const last_name = nameParts.slice(1).join(' ') || '';
+
+  const reuseTemporaryUser = async (tempUserId) => {
+    const [updatedUser] = await sql`
+      UPDATE users
+      SET first_name = ${first_name},
+          last_name = ${last_name},
+          phone_number = ${trimmedPhone},
+          deleted_at = NULL,
+          updated_at = NOW()
+      WHERE id = ${tempUserId}
+      RETURNING id, first_name, last_name, email, phone_number, is_temporary, first_order
     `;
-    
-    if (existingTemporaryUser) {
-      // Return the existing temporary user's ID
-      return res.status(200).json({
-        user: existingTemporaryUser,
-        message: 'Existing temporary account found',
-        isExisting: true
+    return res.status(200).json({
+      user: updatedUser,
+      message: 'Existing temporary account found',
+      isExisting: true
+    });
+  };
+
+  try {
+    // Look up by email case-insensitively regardless of phone or is_temporary
+    const [existingUser] = await sql`
+      SELECT id, first_name, last_name, email, phone_number, is_temporary, first_order, deleted_at
+      FROM users
+      WHERE LOWER(email) = ${normalizedEmail}
+      LIMIT 1
+    `;
+
+    if (existingUser) {
+      if (existingUser.is_temporary) {
+        return await reuseTemporaryUser(existingUser.id);
+      }
+
+      return res.status(400).json({
+        error: 'An account with this email already exists. Please log in to continue.',
+        existingUser: { is_temporary: false }
       });
     }
-    
+
     // Generate a random password (but we won't send it to the user)
     const generateRandomPassword = () => {
       const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -346,28 +371,48 @@ export const createTemporaryUser = async (req, res) => {
       }
       return password;
     };
-    
+
     const password = generateRandomPassword();
-    
+
     // Hash the password - bcrypt is already imported at the top
     const saltRounds = 10;
     const hashedPassword = await bcrypt.hash(password, saltRounds);
-    
+
     // Create the temporary user
     const [newUser] = await sql`
       INSERT INTO users (first_name, last_name, email, phone_number, password, is_temporary, first_order)
-      VALUES (${first_name}, ${last_name}, ${email}, ${phone_number}, ${hashedPassword}, ${true}, ${false})
+      VALUES (${first_name}, ${last_name}, ${normalizedEmail}, ${trimmedPhone}, ${hashedPassword}, ${true}, ${false})
       RETURNING id, first_name, last_name, email, phone_number, is_temporary, first_order
     `;
-    
+
     // Return user data without token
-    res.status(201).json({
+    return res.status(201).json({
       user: newUser,
       message: 'Temporary account created successfully',
       isExisting: false
     });
   } catch (err) {
+    // Handle concurrent unique-email violation cleanly instead of returning 500
+    if (err?.code === '23505') {
+      try {
+        const [existingUser] = await sql`
+          SELECT id, first_name, last_name, email, phone_number, is_temporary, first_order, deleted_at
+          FROM users
+          WHERE LOWER(email) = ${normalizedEmail}
+          LIMIT 1
+        `;
+        if (existingUser?.is_temporary) {
+          return await reuseTemporaryUser(existingUser.id);
+        }
+        return res.status(400).json({
+          error: 'An account with this email already exists. Please log in to continue.',
+          existingUser: { is_temporary: false }
+        });
+      } catch (lookupErr) {
+        console.error('Error recovering from duplicate email in createTemporaryUser:', lookupErr);
+      }
+    }
     console.error('Error creating temporary user:', err);
-    res.status(500).json({ error: 'Failed to create temporary account' });
+    return res.status(500).json({ error: 'Failed to create temporary account' });
   }
 };

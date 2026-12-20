@@ -1,110 +1,106 @@
 // International delivery fees from Lagos, Nigeria (USD).
 //
-// Anchors set by the business: United States $89, United Kingdom $82.
-// Other destinations are priced by courier zone relative to those anchors
-// (DHL/UPS/FedEx Express from Nigeria bill by zone + chargeable weight; a
-// typical TiaBrand parcel is 1–2 kg). Regional African lanes are cheapest,
-// Middle East and Europe sit near the UK anchor, North America/Asia near
-// the US anchor, Oceania and Latin America are the most expensive lanes.
+// Flat international rate set by the business: $45 USD for all destinations outside Nigeria.
 //
 // IMPORTANT: mirror of Frontend/src/utils/shippingRates.js. The order API
 // validates international shipping_cost against this table. Change both together.
 
 export const NIGERIA = 'Nigeria';
+export const FLAT_INTERNATIONAL_SHIPPING_USD = 45;
 
 // Explicit per-country rates (names must match utils/countries.js).
 export const COUNTRY_SHIPPING_USD = {
   // North America
-  'United States': 89,
-  Canada: 95,
-  Mexico: 105,
+  'United States': FLAT_INTERNATIONAL_SHIPPING_USD,
+  Canada: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Mexico: FLAT_INTERNATIONAL_SHIPPING_USD,
 
   // United Kingdom & Ireland
-  'United Kingdom': 82,
-  Ireland: 85,
+  'United Kingdom': FLAT_INTERNATIONAL_SHIPPING_USD,
+  Ireland: FLAT_INTERNATIONAL_SHIPPING_USD,
 
   // Western & Northern Europe
-  Germany: 85,
-  France: 85,
-  Netherlands: 85,
-  Belgium: 85,
-  Luxembourg: 88,
-  Italy: 88,
-  Spain: 88,
-  Portugal: 88,
-  Austria: 88,
-  Switzerland: 92,
-  Denmark: 90,
-  Sweden: 92,
-  Finland: 92,
-  Norway: 95,
-  Iceland: 98,
-  Poland: 90,
-  'Czech Republic': 90,
-  Greece: 92,
-  Malta: 92,
-  Cyprus: 92,
+  Germany: FLAT_INTERNATIONAL_SHIPPING_USD,
+  France: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Netherlands: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Belgium: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Luxembourg: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Italy: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Spain: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Portugal: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Austria: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Switzerland: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Denmark: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Sweden: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Finland: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Norway: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Iceland: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Poland: FLAT_INTERNATIONAL_SHIPPING_USD,
+  'Czech Republic': FLAT_INTERNATIONAL_SHIPPING_USD,
+  Greece: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Malta: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Cyprus: FLAT_INTERNATIONAL_SHIPPING_USD,
 
   // Middle East
-  'United Arab Emirates': 75,
-  'Saudi Arabia': 78,
-  Qatar: 78,
-  Kuwait: 78,
-  Bahrain: 78,
-  Oman: 78,
-  Israel: 85,
-  Turkey: 85,
+  'United Arab Emirates': FLAT_INTERNATIONAL_SHIPPING_USD,
+  'Saudi Arabia': FLAT_INTERNATIONAL_SHIPPING_USD,
+  Qatar: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Kuwait: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Bahrain: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Oman: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Israel: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Turkey: FLAT_INTERNATIONAL_SHIPPING_USD,
 
   // West Africa (ECOWAS lanes)
-  Ghana: 45,
-  Benin: 40,
-  Togo: 42,
-  Niger: 45,
-  'Ivory Coast': 48,
-  Cameroon: 50,
-  Senegal: 52,
-  'Sierra Leone': 52,
-  Liberia: 52,
-  Gambia: 52,
-  Guinea: 52,
-  Mali: 52,
-  'Burkina Faso': 52,
+  Ghana: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Benin: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Togo: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Niger: FLAT_INTERNATIONAL_SHIPPING_USD,
+  'Ivory Coast': FLAT_INTERNATIONAL_SHIPPING_USD,
+  Cameroon: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Senegal: FLAT_INTERNATIONAL_SHIPPING_USD,
+  'Sierra Leone': FLAT_INTERNATIONAL_SHIPPING_USD,
+  Liberia: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Gambia: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Guinea: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Mali: FLAT_INTERNATIONAL_SHIPPING_USD,
+  'Burkina Faso': FLAT_INTERNATIONAL_SHIPPING_USD,
 
   // Rest of Africa
-  'South Africa': 60,
-  Kenya: 60,
-  Uganda: 62,
-  Tanzania: 62,
-  Rwanda: 62,
-  Ethiopia: 62,
-  Zambia: 62,
-  Zimbabwe: 62,
-  Botswana: 62,
-  Namibia: 62,
-  Egypt: 70,
-  Morocco: 65,
+  'South Africa': FLAT_INTERNATIONAL_SHIPPING_USD,
+  Kenya: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Uganda: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Tanzania: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Rwanda: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Ethiopia: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Zambia: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Zimbabwe: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Botswana: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Namibia: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Egypt: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Morocco: FLAT_INTERNATIONAL_SHIPPING_USD,
 
   // Asia
-  India: 90,
-  Pakistan: 92,
-  China: 95,
-  Singapore: 95,
-  Malaysia: 95,
-  Philippines: 98,
-  Indonesia: 98,
-  Thailand: 98,
-  Japan: 100,
-  'South Korea': 100,
+  India: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Pakistan: FLAT_INTERNATIONAL_SHIPPING_USD,
+  China: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Singapore: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Malaysia: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Philippines: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Indonesia: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Thailand: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Japan: FLAT_INTERNATIONAL_SHIPPING_USD,
+  'South Korea': FLAT_INTERNATIONAL_SHIPPING_USD,
 
   // Oceania
-  Australia: 110,
-  'New Zealand': 115,
+  Australia: FLAT_INTERNATIONAL_SHIPPING_USD,
+  'New Zealand': FLAT_INTERNATIONAL_SHIPPING_USD,
 
   // Caribbean & South America
-  Jamaica: 105,
-  'Trinidad and Tobago': 105,
-  Brazil: 115,
-  Argentina: 120,
+  Jamaica: FLAT_INTERNATIONAL_SHIPPING_USD,
+  'Trinidad and Tobago': FLAT_INTERNATIONAL_SHIPPING_USD,
+  Brazil: FLAT_INTERNATIONAL_SHIPPING_USD,
+  Argentina: FLAT_INTERNATIONAL_SHIPPING_USD,
 };
 
 // Zone fallbacks for countries not listed above.
@@ -124,10 +120,10 @@ const AFRICA = new Set([
 const MIDDLE_EAST = new Set(['Iran', 'Iraq', 'Jordan', 'Lebanon', 'Palestine', 'Syria', 'Yemen']);
 
 export const ZONE_SHIPPING_USD = {
-  europe: 90,
-  africa: 65,
-  middleEast: 80,
-  restOfWorld: 110,
+  europe: FLAT_INTERNATIONAL_SHIPPING_USD,
+  africa: FLAT_INTERNATIONAL_SHIPPING_USD,
+  middleEast: FLAT_INTERNATIONAL_SHIPPING_USD,
+  restOfWorld: FLAT_INTERNATIONAL_SHIPPING_USD,
 };
 
 export const isNigeria = (country) =>
@@ -137,11 +133,7 @@ export const isNigeria = (country) =>
 export const getInternationalShippingUSD = (country) => {
   const name = String(country || '').trim();
   if (!name || isNigeria(name)) return 0;
-  if (COUNTRY_SHIPPING_USD[name] != null) return COUNTRY_SHIPPING_USD[name];
-  if (EUROPE.has(name)) return ZONE_SHIPPING_USD.europe;
-  if (AFRICA.has(name)) return ZONE_SHIPPING_USD.africa;
-  if (MIDDLE_EAST.has(name)) return ZONE_SHIPPING_USD.middleEast;
-  return ZONE_SHIPPING_USD.restOfWorld;
+  return FLAT_INTERNATIONAL_SHIPPING_USD;
 };
 
 /** Delivery fee converted to NGN (whole naira) using NGN-per-USD rate. */

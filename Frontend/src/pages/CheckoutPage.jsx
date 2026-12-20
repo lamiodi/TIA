@@ -8,6 +8,7 @@ const BillingAddressForm = React.lazy(() => import('../components/BillingAddress
 const ShippingAddressForm = React.lazy(() => import('../components/ShippingAddressForm'));
 const WhatsAppChatWidget = React.lazy(() => import('../components/WhatsAppChatWidget'));
 import { useAuth } from '../context/AuthContext';
+import { useCart } from '../context/CartContext';
 import { useUserManager } from '../hooks/useUserManager';
 import { CurrencyContext } from './CurrencyContext';
 import { toast } from 'react-toastify';
@@ -20,6 +21,7 @@ import {
   INTERNATIONAL_DELIVERY_ESTIMATE,
   isNigeria as checkIsNigeria
 } from '../utils/shippingRates';
+import { UK_TRANSFER_METHOD, useNgnPerGbp, toGbp, formatGbp, addQuoteToNote } from '../utils/ukBankTransfer';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
 const WHATSAPP_NUMBER = '2348104117122';
@@ -54,6 +56,7 @@ const CheckoutPage = () => {
   } = currencyContext || {};
 
   const navigate = useNavigate();
+  const { clearCart } = useCart();
   const [cart, setCart] = useState({ cartId: null, subtotal: 0, tax: 0, total: 0, items: [] });
   const [shippingAddresses, setShippingAddresses] = useState([]);
   const [billingAddresses, setBillingAddresses] = useState([]);
@@ -156,6 +159,19 @@ const CheckoutPage = () => {
   const isNigeria = useMemo(() => {
     return checkIsNigeria(addressCountry);
   }, [addressCountry]);
+
+  // Offer the UK account to anyone shipping to, or shopping from, outside Nigeria.
+  const showUkTransfer = !isNigeria || !checkIsNigeria(country);
+  const ngnPerGbp = useNgnPerGbp(showUkTransfer);
+
+  // Fall back to card if the selected option is no longer offered for this address.
+  useEffect(() => {
+    setPaymentMethod((current) => {
+      if (current === UK_TRANSFER_METHOD && !showUkTransfer) return 'card';
+      if (current === 'bank' && !isNigeria) return 'card';
+      return current;
+    });
+  }, [showUkTransfer, isNigeria]);
 
   // Active destination state/province in shipping address
   const addressState = useMemo(() => {
@@ -520,8 +536,8 @@ const CheckoutPage = () => {
           if (existingUser.is_temporary === false) {
             // It's a permanent user
             setExistingUserType('permanent');
-            setError('An account with this email and phone number already exists. Please log in to continue.');
-            toast.error('An account with this email and phone number already exists. Please log in to continue.');
+            setError('An account with this email already exists. Please log in to continue.');
+            toast.error('An account with this email already exists. Please log in to continue.');
           } else {
             // It's a temporary user
             setExistingUserType('temporary');
@@ -531,8 +547,8 @@ const CheckoutPage = () => {
         } else {
           // Fallback if existingUser is not included in the response
           setExistingUserType('permanent');
-          setError('An account with this email and phone number already exists. Please log in to continue.');
-          toast.error('An account with this email and phone number already exists. Please log in to continue.');
+          setError('An account with this email already exists. Please log in to continue.');
+          toast.error('An account with this email already exists. Please log in to continue.');
         }
       } else if (err.response?.status === 500) {
         // Handle server error specifically
@@ -550,6 +566,7 @@ const CheckoutPage = () => {
 
       return false;
     } finally {
+      setLoading(false);
       setShippingAddressLoading(false);
     }
   };
@@ -650,13 +667,28 @@ const CheckoutPage = () => {
 
       // Format payment method as a string to match backend expectations
       const formattedPaymentMethod = paymentMethod;
+      const isUkTransfer = paymentMethod === UK_TRANSFER_METHOD;
+
+      const useSameAsShipping = billingAddressOption === 'same' || !billingForm.address_line_1;
+      const resolvedBillingData = !isAuthenticated()
+        ? {
+            full_name: billingForm.full_name || guestForm.name.trim(),
+            email: billingForm.email || guestForm.email.trim(),
+            phone_number: billingForm.phone_number || guestForm.phone_number.trim() || shippingForm.phone_number || null,
+            address_line_1: useSameAsShipping ? (billingForm.address_line_1 || shippingForm.address_line_1) : billingForm.address_line_1,
+            city: useSameAsShipping ? (billingForm.city || shippingForm.city) : billingForm.city,
+            state: useSameAsShipping ? (billingForm.state || shippingForm.state) : billingForm.state,
+            zip_code: useSameAsShipping ? (billingForm.zip_code || shippingForm.zip_code) : billingForm.zip_code,
+            country: useSameAsShipping ? (billingForm.country || shippingForm.country) : billingForm.country,
+          }
+        : null;
 
       const orderData = {
         user_id: userId,
         // For guests, we send shipping_data and billing_data
         // For authenticated users, we send address_id and billing_address_id
         shipping_data: !isAuthenticated() ? shippingForm : null,
-        billing_data: !isAuthenticated() ? billingForm : null,
+        billing_data: resolvedBillingData,
         address_id: isAuthenticated() ? parseInt(shippingAddressId) : null,
         billing_address_id: isAuthenticated() ?
           (billingAddressOption === 'same' ? parseInt(shippingAddressId) : parseInt(billingAddressId)) : null,
@@ -704,7 +736,7 @@ const CheckoutPage = () => {
 
           return orderItem;
         }),
-        note: orderNote,
+        note: isUkTransfer ? addQuoteToNote(orderNote, toGbp(baseTotal, ngnPerGbp)) : orderNote,
         exchange_rate: 1, // No conversion needed
         base_currency_total: baseTotal,
         converted_total: baseTotal,
@@ -761,6 +793,17 @@ const CheckoutPage = () => {
       if (!orderId) {
         console.error('Order ID not found in response:', orderResponse.data);
         throw new Error('Order ID not found in response');
+      }
+
+      // UK bank transfers are paid outside Paystack. The order stays pending until
+      // an admin sees the money and moves it to "processing".
+      if (isUkTransfer) {
+        const ukReference = orderResponse.data.order?.reference || orderData.reference;
+        localStorage.setItem('lastOrderReference', ukReference);
+        toast.success('Order placed. Send your transfer to complete it.');
+        navigate(`/thank-you?reference=${ukReference}&orderId=${orderId}`);
+        await clearCart();
+        return;
       }
 
       const paymentCurrency = 'NGN';
@@ -1925,8 +1968,17 @@ const CheckoutPage = () => {
                           <p className="mt-0.5">
                             {existingUserType === 'temporary'
                               ? 'We will automatically attach this order to your previous guest purchases.'
-                              : 'An account is already registered with this email. You may sign in to use saved addresses, or proceed seamlessly as a guest.'}
+                              : 'An account is already registered with this email. Please sign in to continue, or use a different email to check out as a guest.'}
                           </p>
+                          {existingUserType === 'permanent' && (
+                            <button
+                              type="button"
+                              onClick={handleLoginRedirect}
+                              className="mt-2 inline-flex items-center text-xs font-semibold underline text-amber-900 hover:text-amber-700"
+                            >
+                              Sign in
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -2818,23 +2870,44 @@ const CheckoutPage = () => {
                           <span className="text-xs text-gray-500 font-Jost">Pay securely with Visa, Mastercard, or Verve</span>
                         </div>
                       </label>
-                      <label
-                        className={`flex items-center p-3 border rounded-lg cursor-pointer transition-all ${paymentMethod === 'bank' ? 'border-Primarycolor bg-gray-50' : 'border-gray-200 hover:bg-gray-50'
-                          }`}
-                      >
-                        <input
-                          type="radio"
-                          name="paymentMethod"
-                          value="bank"
-                          checked={paymentMethod === 'bank'}
-                          onChange={() => setPaymentMethod('bank')}
-                          className="h-4 w-4 text-Primarycolor focus:ring-Primarycolor mr-3"
-                        />
-                        <div className="flex flex-col">
-                          <span className="text-sm text-Accent font-Jost font-medium">Bank Transfer</span>
-                          <span className="text-xs text-gray-500 font-Jost">Direct transfer from your bank account</span>
-                        </div>
-                      </label>
+                      {isNigeria && (
+                        <label
+                          className={`flex items-center p-3 border rounded-lg cursor-pointer transition-all ${paymentMethod === 'bank' ? 'border-Primarycolor bg-gray-50' : 'border-gray-200 hover:bg-gray-50'
+                            }`}
+                        >
+                          <input
+                            type="radio"
+                            name="paymentMethod"
+                            value="bank"
+                            checked={paymentMethod === 'bank'}
+                            onChange={() => setPaymentMethod('bank')}
+                            className="h-4 w-4 text-Primarycolor focus:ring-Primarycolor mr-3"
+                          />
+                          <div className="flex flex-col">
+                            <span className="text-sm text-Accent font-Jost font-medium">Bank Transfer</span>
+                            <span className="text-xs text-gray-500 font-Jost">Direct transfer from your bank account</span>
+                          </div>
+                        </label>
+                      )}
+                      {showUkTransfer && (
+                        <label
+                          className={`flex items-center p-3 border rounded-lg cursor-pointer transition-all ${paymentMethod === UK_TRANSFER_METHOD ? 'border-Primarycolor bg-gray-50' : 'border-gray-200 hover:bg-gray-50'
+                            }`}
+                        >
+                          <input
+                            type="radio"
+                            name="paymentMethod"
+                            value={UK_TRANSFER_METHOD}
+                            checked={paymentMethod === UK_TRANSFER_METHOD}
+                            onChange={() => setPaymentMethod(UK_TRANSFER_METHOD)}
+                            className="h-4 w-4 text-Primarycolor focus:ring-Primarycolor mr-3"
+                          />
+                          <div className="flex flex-col">
+                            <span className="text-sm text-Accent font-Jost font-medium">Bank transfer (Recommended for UK payments)</span>
+                            <span className="text-xs text-gray-500 font-Jost">Pay in pounds from your UK bank account</span>
+                          </div>
+                        </label>
+                      )}
                       <label
                         className={`flex items-center p-3 border rounded-lg cursor-pointer transition-all ${paymentMethod === 'bitcoin' ? 'border-Primarycolor bg-gray-50' : 'border-gray-200 hover:bg-gray-50'
                           }`}
@@ -2952,7 +3025,20 @@ const CheckoutPage = () => {
                     {!isNigeria && (
                       <div className="mt-3 p-3 bg-blue-50/80 rounded-lg border border-blue-100">
                         <p className="text-xs text-blue-800 font-Jost">
-                          <strong>International Order:</strong> Shipping fee (${intlShippingUSD} USD) is included in your checkout total. Payment is processed securely in NGN (₦{intlShippingNGN.toLocaleString()}) via Paystack.
+                          <strong>International Order:</strong> Shipping fee (${intlShippingUSD} USD) is included in your checkout total.{paymentMethod !== UK_TRANSFER_METHOD && ` Payment is processed securely in NGN (₦${intlShippingNGN.toLocaleString()}) via Paystack.`}
+                        </p>
+                      </div>
+                    )}
+
+                    {paymentMethod === UK_TRANSFER_METHOD && (
+                      <div className="mt-3 p-3 bg-gray-50 rounded-lg border border-gray-200">
+                        <p className="text-sm text-Primarycolor font-Jost">
+                          {toGbp(displayTotal, ngnPerGbp) ? (
+                            <>You will pay <strong>{formatGbp(toGbp(displayTotal, ngnPerGbp))}</strong> by UK bank transfer.</>
+                          ) : (
+                            <>We will confirm the amount in pounds on WhatsApp.</>
+                          )}{' '}
+                          Place your order to see our UK account details.
                         </p>
                       </div>
                     )}

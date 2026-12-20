@@ -5,8 +5,6 @@ import axios from 'axios';
 import { AuthContext } from '../context/AuthContext';
 import { CurrencyContext } from '../pages/CurrencyContext';
 import imgWhite from '../assets/im/IMG_6222.PNG';
-import imgBlack from '../assets/im/IMG_6254.PNG';
-import imgGrey from '../assets/im/IMG_6255.PNG';
 import { getCardImageUrl, optimizeCloudinaryVideoUrl } from '../utils/imageUtils';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
@@ -45,50 +43,63 @@ const ProductGrid = () => {
       const res = await axios.get(url);
       let productsData = res.data || [];
       
-      // If "All" category is selected, sort to show briefs first
-      if (filter === 'All') {
-        productsData = [...productsData].sort((a, b) => {
-          // Helper function to check if a product is a brief
-          const isBrief = (product) => {
-            if (!product) return false;
-            
-            // For bundles, check bundle_types
-            if (!product.is_product && product.bundle_types && product.bundle_types.length > 0) {
-              return product.bundle_types.some(type => {
-                const typeLower = type.toLowerCase();
-                return typeLower.includes('brief') || 
-                       typeLower.includes('underwear') ||
-                       typeLower.includes('boxer') ||
-                       typeLower.includes('trunk');
-              });
-            }
-            
-            // For products, check the name and category
-            const name = (product.name || '').toLowerCase();
-            const category = (product.category || '').toLowerCase();
-            
-            return name.includes('brief') || 
-                   name.includes('boxer') || 
-                   name.includes('underwear') ||
-                   name.includes('trunk') ||
-                   category === 'briefs';
-          };
-          
-          const aIsBrief = isBrief(a);
-          const bIsBrief = isBrief(b);
-          
-          // Priority: Espresso Martini
-          const aIsEspresso = (a.name || '').toLowerCase().includes('espresso martini');
-          const bIsEspresso = (b.name || '').toLowerCase().includes('espresso martini');
-          if (aIsEspresso && !bIsEspresso) return -1;
-          if (!aIsEspresso && bIsEspresso) return 1;
+      // 0 = Available/in-stock, 1 = Out-of-stock pre-order, 2 = Sold out
+      const getAvailabilityRank = (product) => {
+        if (!product?.is_product) return 0;
+        const sizes = product.sizes || [];
+        const isOutOfStock = Array.isArray(sizes) && sizes.length > 0 &&
+          sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
+        if (!isOutOfStock) return 0;
+        return product.allow_preorder ? 1 : 2;
+      };
 
-          // Sort briefs first, then everything else
-          if (aIsBrief && !bIsBrief) return -1; // a comes before b
-          if (!aIsBrief && bIsBrief) return 1;  // b comes before a
-          return 0; // maintain original order for non-briefs
-        });
-      }
+      // Always sort available items first, pre-order second, sold out last
+      productsData = [...productsData].sort((a, b) => {
+        const rankDiff = getAvailabilityRank(a) - getAvailabilityRank(b);
+        if (rankDiff !== 0) return rankDiff;
+
+        if (filter !== 'All') return 0;
+
+        // Helper function to check if a product is a brief
+        const isBrief = (product) => {
+          if (!product) return false;
+          
+          // For bundles, check bundle_types
+          if (!product.is_product && product.bundle_types && product.bundle_types.length > 0) {
+            return product.bundle_types.some(type => {
+              const typeLower = type.toLowerCase();
+              return typeLower.includes('brief') || 
+                     typeLower.includes('underwear') ||
+                     typeLower.includes('boxer') ||
+                     typeLower.includes('trunk');
+            });
+          }
+          
+          // For products, check the name and category
+          const name = (product.name || '').toLowerCase();
+          const category = (product.category || '').toLowerCase();
+          
+          return name.includes('brief') || 
+                 name.includes('boxer') || 
+                 name.includes('underwear') ||
+                 name.includes('trunk') ||
+                 category === 'briefs';
+        };
+        
+        const aIsBrief = isBrief(a);
+        const bIsBrief = isBrief(b);
+        
+        // Priority: Espresso Martini
+        const aIsEspresso = (a.name || '').toLowerCase().includes('espresso martini');
+        const bIsEspresso = (b.name || '').toLowerCase().includes('espresso martini');
+        if (aIsEspresso && !bIsEspresso) return -1;
+        if (!aIsEspresso && bIsEspresso) return 1;
+
+        // Sort briefs first, then everything else
+        if (aIsBrief && !bIsBrief) return -1; // a comes before b
+        if (!aIsBrief && bIsBrief) return 1;  // b comes before a
+        return 0; // maintain original order for non-briefs
+      });
       
       setProducts(productsData);
       setPage(1);
@@ -110,7 +121,7 @@ const ProductGrid = () => {
     const bundleProduct = products.find(p => !p.is_product && p.bundle_types);
     const bundleId = bundleProduct ? bundleProduct.id : '';
     
-    // Create the 3 promo cards
+    // Keep only the All White 5-in-1 promo card
     const promoCards = bundleId ? [
       {
         id: bundleId,
@@ -119,26 +130,6 @@ const ProductGrid = () => {
         name: '5-in-1 Premium Boxers – All White',
         price: '98000',
         image: imgWhite,
-        is_product: false,
-        bundle_types: ['5-in-1']
-      },
-      {
-        id: bundleId,
-        is_promo: true,
-        preloadColor: 'Black',
-        name: '5-in-1 Premium Boxers – All Black',
-        price: '98000',
-        image: imgBlack,
-        is_product: false,
-        bundle_types: ['5-in-1']
-      },
-      {
-        id: bundleId,
-        is_promo: true,
-        preloadColor: 'Grey',
-        name: '5-in-1 Premium Boxers – All Grey',
-        price: '98000',
-        image: imgGrey,
         is_product: false,
         bundle_types: ['5-in-1']
       }
@@ -152,7 +143,7 @@ const ProductGrid = () => {
     return baseProducts;
   }, [products, page, filter]);
 
-  const hasMoreProducts = displayedProducts.length < products.length;
+  const hasMoreProducts = page * itemsPerPage < products.length;
 
   const handleFilterChange = (category) => {
     setFilter(category);

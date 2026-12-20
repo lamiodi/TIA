@@ -65,8 +65,21 @@ const NewReleaseGrid = () => {
           productId: item.product_id || item.id
         }));
       
-      // Sort to show briefs first
+      // 0 = Available/in-stock, 1 = Out-of-stock pre-order, 2 = Sold out
+      const getAvailabilityRank = (product) => {
+        if (!product?.is_product) return 0;
+        const sizes = product.sizes || [];
+        const isOutOfStock = Array.isArray(sizes) && sizes.length > 0 &&
+          sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
+        if (!isOutOfStock) return 0;
+        return product.allow_preorder ? 1 : 2;
+      };
+
+      // Sort available items first, pre-order second, sold out last, then briefs first
       filteredProducts = [...filteredProducts].sort((a, b) => {
+        const rankDiff = getAvailabilityRank(a) - getAvailabilityRank(b);
+        if (rankDiff !== 0) return rankDiff;
+
         const aIsBrief = isBrief(a);
         const bIsBrief = isBrief(b);
         

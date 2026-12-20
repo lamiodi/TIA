@@ -24,6 +24,7 @@ import {
 
 } from '../controllers/adminController.js';
 import { authenticateToken, requireAdmin } from '../middleware/authMiddleware.js';
+import { getMonthlyRecord, isValidMonth } from '../utils/monthlyRecord.js';
 
 const router = express.Router();
 
@@ -43,6 +44,19 @@ router.delete('/orders/:orderId', authenticateToken, requireAdmin, deleteOrder);
 router.put('/orders/:orderId/delivery-fee', authenticateToken, requireAdmin, setDeliveryFee);
 router.put('/orders/:orderId/delivery-fee/paid', authenticateToken, requireAdmin, markDeliveryFeePaid);
 
+
+// Monthly orders record as a PDF, e.g. /monthly-record?month=2026-12
+router.get('/monthly-record', authenticateToken, requireAdmin, async (req, res) => {
+  const { month } = req.query;
+  if (!isValidMonth(month)) return res.status(400).json({ error: 'Month must look like 2026-12' });
+  try {
+    const pdf = await getMonthlyRecord(month);
+    res.type('application/pdf').attachment(`TiaBrand-orders-${month}.pdf`).send(Buffer.from(pdf));
+  } catch (err) {
+    console.error('Monthly record error:', err.message);
+    res.status(500).json({ error: 'Failed to create the monthly record' });
+  }
+});
 
 // Discount management routes
 router.post('/discounts', authenticateToken, requireAdmin, createDiscount);
