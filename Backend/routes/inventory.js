@@ -17,10 +17,14 @@ import {
   deleteVariantVideo,
   uploadBundleVideo,
   deleteBundleVideo,
+  getCloudinaryUploadSignature,
 } from '../controllers/inventoryController.js';
 import upload from '../utils/multer.js';
 
 const router = express.Router();
+
+// ✅ Generate a signed Cloudinary upload payload for direct browser uploads
+router.post('/cloudinary-signature', getCloudinaryUploadSignature);
 
 // ✅ Get all products (for admin panel)
 router.get('/products', getProducts);

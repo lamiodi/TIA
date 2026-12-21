@@ -50,6 +50,7 @@ cloudinary.config({
 // ==== CORS Config ====
 const allowedOrigins = [
   "https://www.thetiabrand.org", // Production frontend
+  "https://thetiabrand.org",     // Production frontend (apex)
   "http://localhost:5173",       // Local Vite dev
 ];
 

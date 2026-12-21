@@ -70,7 +70,7 @@ const Orders = () => {
           ...order,
           total: Number(order.total_amount) || 0,
           shipping_cost: Number(order.shipping_cost) || 0,
-          created_at: order.created_at || new Date().toISOString(),
+          created_at: order.created_at || order.order_date || null,
           shipping_country: order.shipping_country || 'Unknown',
           currency: order.currency || 'NGN',
           shipping_method: order.shipping_method || 'N/A',
@@ -296,7 +296,10 @@ const Orders = () => {
   };
   
   const formatDate = (dateString) => {
-    return format(new Date(dateString), 'MMM dd, yyyy HH:mm');
+    if (!dateString) return 'N/A';
+    const date = new Date(dateString);
+    if (Number.isNaN(date.getTime())) return 'N/A';
+    return format(date, 'MMM dd, yyyy HH:mm');
   };
   
   const getStatusColor = (status) => ({

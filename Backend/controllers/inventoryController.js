@@ -1,14 +1,77 @@
 import sql from '../db/index.js';
+import dotenv from 'dotenv';
 import { v2 as cloudinary } from 'cloudinary';
 import fs from 'fs';
-import path from 'path';
 import { invalidateCache } from '../utils/apiCache.js';
+
+dotenv.config();
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
+
+const safeUnlink = (filePath) => {
+  if (!filePath) return;
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch (err) {
+    console.error('Temp file cleanup error:', err);
+  }
+};
+
+const uploadVideoFileToCloudinary = (filePath, folder = 'tia-products/videos') =>
+  new Promise((resolve, reject) => {
+    cloudinary.uploader.upload_large(
+      filePath,
+      {
+        resource_type: 'video',
+        folder,
+        chunk_size: 6000000,
+        timeout: 600000,
+      },
+      (error, result) => {
+        if (error) return reject(error);
+        resolve(result);
+      }
+    );
+  });
+
+const ALLOWED_UPLOAD_FOLDERS = {
+  'product-image': 'product_images',
+  'bundle-image': 'bundle_images',
+  'variant-video': 'tia-products/videos',
+  'bundle-video': 'tia-products/videos',
+};
+
+// Generate a short-lived Cloudinary upload signature so the browser can upload large media directly
+export const getCloudinaryUploadSignature = (req, res) => {
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+  const apiKey = process.env.CLOUDINARY_API_KEY;
+  const apiSecret = process.env.CLOUDINARY_API_SECRET;
+
+  if (!cloudName || !apiKey || !apiSecret) {
+    return res.status(500).json({ error: 'Cloudinary credentials are not configured on the server' });
+  }
+
+  const rawType = req.body?.resource_type === 'video' ? 'video' : 'image';
+  const target = String(req.body?.target || '').trim();
+  const defaultFolder = rawType === 'video' ? 'tia-products/videos' : 'product_images';
+  const folder = ALLOWED_UPLOAD_FOLDERS[target] || defaultFolder;
+  const timestamp = Math.round(Date.now() / 1000);
+
+  const signature = cloudinary.utils.api_sign_request({ timestamp, folder }, apiSecret);
+
+  return res.json({
+    signature,
+    timestamp,
+    folder,
+    cloudName,
+    apiKey,
+    resourceType: rawType,
+  });
+};
 
 // Get all products with inventory data
 export const getProducts = async (req, res) => {
@@ -281,10 +344,13 @@ export const deleteBundle = async (req, res) => {
 // Update product price and stock
 export const updateProduct = async (req, res) => {
   const { id } = req.params;
-  const { base_price, variants, is_new_release, description } = req.body;
+  const { name, base_price, variants, is_new_release, description } = req.body;
 
   try {
     await sql.begin(async (sql) => {
+      if (name !== undefined && String(name).trim() !== '') {
+        await sql`UPDATE products SET name = ${String(name).trim()} WHERE id = ${id}`;
+      }
       if (base_price !== undefined) {
         await sql`UPDATE products SET base_price = ${base_price} WHERE id = ${id}`;
       }
@@ -375,46 +441,77 @@ export const updateBundle = async (req, res) => {
   }
 };
 
-// Add images to a bundle (upload to Cloudinary + insert into DB)
+// Add images to a bundle (supports direct Cloudinary URLs or multipart upload fallback)
 export const addBundleImages = async (req, res) => {
   const { id } = req.params;
-  const files = req.files;
+  const files = Array.isArray(req.files) ? req.files : [];
+  const rawUrls = Array.isArray(req.body?.image_urls) ? req.body.image_urls : [];
+  const directUrls = rawUrls.map((u) => String(u || '').trim()).filter(Boolean);
 
-  if (!files || files.length === 0) {
+  if (files.length === 0 && directUrls.length === 0) {
     return res.status(400).json({ error: 'No images provided' });
   }
 
   try {
+    const [existingMeta] = await sql`
+      SELECT COUNT(*)::int AS count, COALESCE(MAX(sort_order), -1)::int AS max_sort
+      FROM bundle_images
+      WHERE bundle_id = ${id}
+    `;
+    const hadNoImages = (existingMeta?.count || 0) === 0;
+    let nextSortOrder = (existingMeta?.max_sort ?? -1) + 1;
+
     const uploadedImages = [];
+    const uploadErrors = [];
+
+    for (const imageUrl of directUrls) {
+      const isPrimary = hadNoImages && uploadedImages.length === 0;
+      const [imgRecord] = await sql`
+        INSERT INTO bundle_images (bundle_id, image_url, sort_order, is_primary)
+        VALUES (${id}, ${imageUrl}, ${nextSortOrder++}, ${isPrimary})
+        RETURNING id, image_url, is_primary
+      `;
+      uploadedImages.push(imgRecord);
+    }
 
     for (const file of files) {
       try {
-        const uploaded = await cloudinary.uploader.upload(file.path);
+        const uploaded = await cloudinary.uploader.upload(file.path, {
+          folder: 'bundle_images',
+          timeout: 120000,
+        });
+        const isPrimary = hadNoImages && uploadedImages.length === 0;
         const [imgRecord] = await sql`
-          INSERT INTO bundle_images (bundle_id, image_url)
-          VALUES (${id}, ${uploaded.secure_url})
+          INSERT INTO bundle_images (bundle_id, image_url, sort_order, is_primary)
+          VALUES (${id}, ${uploaded.secure_url}, ${nextSortOrder++}, ${isPrimary})
           RETURNING id, image_url, is_primary
         `;
         uploadedImages.push(imgRecord);
-
-        // Clean up temp file
-        const sanitizedPath = path.resolve(file.path);
-        if (sanitizedPath.startsWith(path.resolve('./')) && fs.existsSync(sanitizedPath)) {
-          fs.unlinkSync(sanitizedPath);
-        }
       } catch (imgErr) {
         console.error('Image upload error:', imgErr);
+        uploadErrors.push(imgErr.message || 'Image upload failed');
+      } finally {
+        safeUnlink(file.path);
       }
     }
 
+    if (uploadedImages.length === 0) {
+      return res.status(500).json({
+        error: 'Failed to upload image(s)',
+        details: uploadErrors[0] || 'No images could be uploaded',
+      });
+    }
+
     invalidateCache();
-    res.status(201).json({ 
+    return res.status(201).json({
       message: `${uploadedImages.length} image(s) added`,
-      images: uploadedImages 
+      images: uploadedImages,
+      ...(uploadErrors.length ? { warnings: uploadErrors } : {}),
     });
   } catch (err) {
+    for (const file of files) safeUnlink(file.path);
     console.error('Error adding bundle images:', err);
-    res.status(500).json({ error: 'Failed to add images' });
+    return res.status(500).json({ error: 'Failed to add images', details: err.message });
   }
 };
 
@@ -487,45 +584,77 @@ export const reorderBundleImages = async (req, res) => {
   }
 };
 
-// Add images to a product variant (upload to Cloudinary + insert into DB)
+// Add images to a product variant (supports direct Cloudinary URLs or multipart upload fallback)
 export const addVariantImages = async (req, res) => {
   const { variantId } = req.params;
-  const files = req.files;
+  const files = Array.isArray(req.files) ? req.files : [];
+  const rawUrls = Array.isArray(req.body?.image_urls) ? req.body.image_urls : [];
+  const directUrls = rawUrls.map((u) => String(u || '').trim()).filter(Boolean);
 
-  if (!files || files.length === 0) {
+  if (files.length === 0 && directUrls.length === 0) {
     return res.status(400).json({ error: 'No images provided' });
   }
 
   try {
+    const [existingMeta] = await sql`
+      SELECT COUNT(*)::int AS count, COALESCE(MAX(sort_order), -1)::int AS max_sort
+      FROM product_images
+      WHERE variant_id = ${variantId}
+    `;
+    const hadNoImages = (existingMeta?.count || 0) === 0;
+    let nextSortOrder = (existingMeta?.max_sort ?? -1) + 1;
+
     const uploadedImages = [];
+    const uploadErrors = [];
+
+    for (const imageUrl of directUrls) {
+      const isPrimary = hadNoImages && uploadedImages.length === 0;
+      const [imgRecord] = await sql`
+        INSERT INTO product_images (variant_id, image_url, sort_order, is_primary)
+        VALUES (${variantId}, ${imageUrl}, ${nextSortOrder++}, ${isPrimary})
+        RETURNING id, image_url, is_primary
+      `;
+      uploadedImages.push(imgRecord);
+    }
 
     for (const file of files) {
       try {
-        const uploaded = await cloudinary.uploader.upload(file.path);
+        const uploaded = await cloudinary.uploader.upload(file.path, {
+          folder: 'product_images',
+          timeout: 120000,
+        });
+        const isPrimary = hadNoImages && uploadedImages.length === 0;
         const [imgRecord] = await sql`
-          INSERT INTO product_images (variant_id, image_url)
-          VALUES (${variantId}, ${uploaded.secure_url})
+          INSERT INTO product_images (variant_id, image_url, sort_order, is_primary)
+          VALUES (${variantId}, ${uploaded.secure_url}, ${nextSortOrder++}, ${isPrimary})
           RETURNING id, image_url, is_primary
         `;
         uploadedImages.push(imgRecord);
-
-        const sanitizedPath = path.resolve(file.path);
-        if (sanitizedPath.startsWith(path.resolve('./')) && fs.existsSync(sanitizedPath)) {
-          fs.unlinkSync(sanitizedPath);
-        }
       } catch (imgErr) {
         console.error('Image upload error:', imgErr);
+        uploadErrors.push(imgErr.message || 'Image upload failed');
+      } finally {
+        safeUnlink(file.path);
       }
     }
 
+    if (uploadedImages.length === 0) {
+      return res.status(500).json({
+        error: 'Failed to upload image(s)',
+        details: uploadErrors[0] || 'No images could be uploaded',
+      });
+    }
+
     invalidateCache();
-    res.status(201).json({
+    return res.status(201).json({
       message: `${uploadedImages.length} image(s) added`,
       images: uploadedImages,
+      ...(uploadErrors.length ? { warnings: uploadErrors } : {}),
     });
   } catch (err) {
+    for (const file of files) safeUnlink(file.path);
     console.error('Error adding variant images:', err);
-    res.status(500).json({ error: 'Failed to add images' });
+    return res.status(500).json({ error: 'Failed to add images', details: err.message });
   }
 };
 
@@ -598,21 +727,11 @@ export const uploadVariantVideo = async (req, res) => {
   const { variantId } = req.params;
 
   try {
-    let videoUrl = req.body.video_url;
+    let videoUrl = req.body?.video_url ? String(req.body.video_url).trim() : '';
 
     if (req.file) {
-      const uploadResult = await cloudinary.uploader.upload(req.file.path, {
-        resource_type: 'video',
-        folder: 'tia-products/videos',
-        timeout: 600000,
-      });
-      videoUrl = uploadResult.secure_url;
-
-      try {
-        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-      } catch (cleanErr) {
-        console.error('Temp file cleanup error:', cleanErr);
-      }
+      const uploadResult = await uploadVideoFileToCloudinary(req.file.path);
+      videoUrl = uploadResult?.secure_url || uploadResult?.url || '';
     }
 
     if (!videoUrl) {
@@ -637,7 +756,8 @@ export const uploadVariantVideo = async (req, res) => {
       WHERE id = ${variant.product_id}
     `;
 
-    res.json({
+    invalidateCache();
+    return res.json({
       success: true,
       message: 'Variant video updated successfully',
       video_url: videoUrl,
@@ -645,10 +765,9 @@ export const uploadVariantVideo = async (req, res) => {
     });
   } catch (err) {
     console.error('Error uploading variant video:', err);
-    if (req.file && fs.existsSync(req.file.path)) {
-      try { fs.unlinkSync(req.file.path); } catch (e) {}
-    }
-    res.status(500).json({ error: 'Failed to upload video', details: err.message });
+    return res.status(500).json({ error: 'Failed to upload video', details: err.message });
+  } finally {
+    safeUnlink(req.file?.path);
   }
 };
 
@@ -684,10 +803,11 @@ export const deleteVariantVideo = async (req, res) => {
       WHERE id = ${variant.product_id}
     `;
 
-    res.json({ success: true, message: 'Video deleted successfully' });
+    invalidateCache();
+    return res.json({ success: true, message: 'Video deleted successfully' });
   } catch (err) {
     console.error('Error deleting variant video:', err);
-    res.status(500).json({ error: 'Failed to delete video', details: err.message });
+    return res.status(500).json({ error: 'Failed to delete video', details: err.message });
   }
 };
 
@@ -696,21 +816,11 @@ export const uploadBundleVideo = async (req, res) => {
   const { id } = req.params;
 
   try {
-    let videoUrl = req.body.video_url;
+    let videoUrl = req.body?.video_url ? String(req.body.video_url).trim() : '';
 
     if (req.file) {
-      const uploadResult = await cloudinary.uploader.upload(req.file.path, {
-        resource_type: 'video',
-        folder: 'tia-products/videos',
-        timeout: 600000,
-      });
-      videoUrl = uploadResult.secure_url;
-
-      try {
-        if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-      } catch (cleanErr) {
-        console.error('Temp file cleanup error:', cleanErr);
-      }
+      const uploadResult = await uploadVideoFileToCloudinary(req.file.path);
+      videoUrl = uploadResult?.secure_url || uploadResult?.url || '';
     }
 
     if (!videoUrl) {
@@ -728,17 +838,17 @@ export const uploadBundleVideo = async (req, res) => {
       return res.status(404).json({ error: 'Bundle not found' });
     }
 
-    res.json({
+    invalidateCache();
+    return res.json({
       success: true,
       message: 'Bundle video updated successfully',
       video_url: videoUrl,
     });
   } catch (err) {
     console.error('Error uploading bundle video:', err);
-    if (req.file && fs.existsSync(req.file.path)) {
-      try { fs.unlinkSync(req.file.path); } catch (e) {}
-    }
-    res.status(500).json({ error: 'Failed to upload video', details: err.message });
+    return res.status(500).json({ error: 'Failed to upload video', details: err.message });
+  } finally {
+    safeUnlink(req.file?.path);
   }
 };
 
@@ -753,10 +863,11 @@ export const deleteBundleVideo = async (req, res) => {
       WHERE id = ${id}
     `;
 
-    res.json({ success: true, message: 'Bundle video deleted successfully' });
+    invalidateCache();
+    return res.json({ success: true, message: 'Bundle video deleted successfully' });
   } catch (err) {
     console.error('Error deleting bundle video:', err);
-    res.status(500).json({ error: 'Failed to delete video', details: err.message });
+    return res.status(500).json({ error: 'Failed to delete video', details: err.message });
   }
 };
 

@@ -21,6 +21,10 @@ export const ensurePerformanceIndexes = async () => {
     await sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS video_url TEXT;`;
     await sql`ALTER TABLE bundles ADD COLUMN IF NOT EXISTS video_url TEXT;`;
 
+    // Ensure sort_order columns exist on image tables
+    await sql`ALTER TABLE product_images ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0;`;
+    await sql`ALTER TABLE bundle_images ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0;`;
+
     console.log('⚡ DB Performance Indexes & Schema Initialized Successfully');
   } catch (err) {
     console.warn('⚠️ Warning during DB index creation:', err.message);

@@ -10,6 +10,7 @@ export const getAllOrdersForAdmin = async (req, res) => {
       SELECT 
         o.id,
         o.user_id,
+        o.created_at,
         o.created_at AS order_date,
         o.total AS total_amount,
         o.status,

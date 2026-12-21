@@ -25,8 +25,41 @@ import { getThumbnailUrl } from '../utils/imageUtils';
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
 const api = axios.create({
   baseURL: `${API_BASE_URL}/api/inventory`,
-  timeout: 10000,
+  timeout: 30000,
 });
+
+const uploadFileDirectToCloudinary = async (file, { resourceType = 'image', target, onProgress } = {}) => {
+  const sigRes = await api.post('/cloudinary-signature', {
+    resource_type: resourceType,
+    target,
+  });
+  const { signature, timestamp, folder, cloudName, apiKey } = sigRes.data;
+
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('api_key', apiKey);
+  formData.append('timestamp', String(timestamp));
+  formData.append('signature', signature);
+  formData.append('folder', folder);
+
+  const uploadRes = await axios.post(
+    `https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/upload`,
+    formData,
+    {
+      timeout: resourceType === 'video' ? 300000 : 120000,
+      onUploadProgress: (progressEvent) => {
+        if (onProgress && progressEvent.total) {
+          onProgress(Math.round((progressEvent.loaded * 100) / progressEvent.total));
+        }
+      },
+    }
+  );
+
+  if (!uploadRes.data?.secure_url) {
+    throw new Error('Cloudinary did not return an uploaded file URL');
+  }
+  return uploadRes.data.secure_url;
+};
 
 const InventoryManager = () => {
   const navigate = useNavigate();
@@ -40,7 +73,11 @@ const InventoryManager = () => {
   const [success, setSuccess] = useState('');
   const [expandedItems, setExpandedItems] = useState({});
   const [conflictInfo, setConflictInfo] = useState(null);
-  const [videoUploading, setVideoUploading] = useState(false);
+  const [uploadingImagesKey, setUploadingImagesKey] = useState(null);
+  const [uploadingVideoKey, setUploadingVideoKey] = useState(null);
+  const [uploadProgress, setUploadProgress] = useState(null);
+  const videoUploading = Boolean(uploadingVideoKey);
+  const imagesUploading = Boolean(uploadingImagesKey);
 
   const fetchData = async () => {
     setLoading(true);
@@ -172,8 +209,9 @@ const InventoryManager = () => {
       setError('');
 
       if (editingItem.type === 'product') {
-        const { id, price, variants, description } = editingItem;
+        const { id, name, price, variants, description } = editingItem;
         await api.put(`/products/${id}`, {
+          name: name,
           base_price: price,
           variants: variants,
           description: description,
@@ -202,10 +240,32 @@ const InventoryManager = () => {
     }
   };
 
+  const syncVariantImagesInProducts = (productId, variantId, updatedImages) => {
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (p.id !== productId) return p;
+        return {
+          ...p,
+          variants: (p.variants || []).map((v) =>
+            v.id === variantId ? { ...v, images: updatedImages } : v
+          ),
+        };
+      })
+    );
+  };
+
+  const syncBundleImagesInBundles = (bundleId, updatedImages) => {
+    setBundles((prev) =>
+      prev.map((b) => (b.id === bundleId ? { ...b, images: updatedImages } : b))
+    );
+  };
+
   const handleSetPrimaryImage = (variantId, imageId) => {
+    setError('');
     setEditingItem((prev) => {
       if (!prev || !prev.variants) return prev;
-      
+
+      let nextImages = null;
       const updatedVariants = prev.variants.map((v) => {
         if (v.id === variantId) {
           const currentImages = [...(v.images || [])];
@@ -220,24 +280,35 @@ const InventoryManager = () => {
             ...img,
             is_primary: idx === 0,
           }));
+          nextImages = updatedImages;
 
           const imageIds = updatedImages.map((img) => img.id);
-          api.put(`/products/variants/${variantId}/images/reorder`, { imageIds }).catch((err) => {
-            console.error('Error persisting primary image reorder:', err);
-          });
+          api.put(`/products/variants/${variantId}/images/reorder`, { imageIds })
+            .then(() => {
+              setSuccess('Primary image updated!');
+              setTimeout(() => setSuccess(''), 3000);
+            })
+            .catch((err) => {
+              console.error('Error persisting primary image reorder:', err);
+              setError(err.response?.data?.error || 'Failed to save primary image order');
+            });
 
           return { ...v, images: updatedImages };
         }
         return v;
       });
+      if (nextImages) {
+        syncVariantImagesInProducts(prev.id, variantId, nextImages);
+      }
       return { ...prev, variants: updatedVariants };
     });
   };
 
   const handleSetPrimaryBundleImage = (imageId) => {
+    setError('');
     setEditingItem((prev) => {
       if (!prev || !prev.images) return prev;
-      
+
       const currentImages = [...prev.images];
       const selectedIdx = currentImages.findIndex((img) => img.id === imageId);
       if (selectedIdx === -1) return prev;
@@ -252,10 +323,17 @@ const InventoryManager = () => {
       }));
 
       const imageIds = updatedImages.map((img) => img.id);
-      api.put(`/bundles/${prev.id}/images/reorder`, { imageIds }).catch((err) => {
-        console.error('Error saving bundle image order:', err);
-      });
+      api.put(`/bundles/${prev.id}/images/reorder`, { imageIds })
+        .then(() => {
+          setSuccess('Primary bundle image updated!');
+          setTimeout(() => setSuccess(''), 3000);
+        })
+        .catch((err) => {
+          console.error('Error saving bundle image order:', err);
+          setError(err.response?.data?.error || 'Failed to save bundle image order');
+        });
 
+      syncBundleImagesInBundles(prev.id, updatedImages);
       return { ...prev, images: updatedImages };
     });
   };
@@ -263,25 +341,30 @@ const InventoryManager = () => {
   const handleDeleteBundleImage = async (imageId, e) => {
     e.stopPropagation();
     if (!window.confirm('Delete this image?')) return;
-    
+
     try {
+      setError('');
       await api.delete(`/bundles/${editingItem.id}/images/${imageId}`);
+      const remaining = (editingItem.images || []).filter((img) => img.id !== imageId);
       setEditingItem((prev) => ({
         ...prev,
-        images: prev.images.filter((img) => img.id !== imageId),
+        images: remaining,
       }));
+      syncBundleImagesInBundles(editingItem.id, remaining);
+      setSuccess('Image deleted');
+      setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
       console.error('Error deleting image:', err);
-      setError('Failed to delete image');
+      setError(err.response?.data?.error || 'Failed to delete image');
     }
   };
 
   const handleMoveImage = async (index, direction) => {
     const images = [...editingItem.images];
     const newIndex = direction === 'left' ? index - 1 : index + 1;
-    
+
     if (newIndex < 0 || newIndex >= images.length) return;
-    
+
     // Swap
     const temp = images[index];
     images[index] = images[newIndex];
@@ -292,47 +375,82 @@ const InventoryManager = () => {
       ...img,
       is_primary: idx === 0,
     }));
-    
+
     setEditingItem((prev) => ({ ...prev, images: updatedImages }));
-    
+    syncBundleImagesInBundles(editingItem.id, updatedImages);
+
     // Persist reorder to backend
     try {
+      setError('');
       const imageIds = updatedImages.map((img) => img.id);
       await api.put(`/bundles/${editingItem.id}/images/reorder`, { imageIds });
     } catch (err) {
       console.error('Error reordering images:', err);
-      setError('Failed to save image order');
+      setError(err.response?.data?.error || 'Failed to save image order');
     }
   };
 
   const handleAddBundleImages = async (e) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    
-    const formData = new FormData();
-    for (let i = 0; i < files.length; i++) {
-      formData.append('images', files[i]);
-    }
-    
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0 || !editingItem) return;
+
+    const bundleId = editingItem.id;
+    setUploadingImagesKey(`bundle-${bundleId}`);
+    setUploadProgress(0);
+    setError('');
+    setSuccess('');
+
     try {
-      setLoading(true);
-      const response = await api.post(`/bundles/${editingItem.id}/images`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
+      let response;
+      try {
+        const imageUrls = [];
+        for (let i = 0; i < files.length; i++) {
+          const url = await uploadFileDirectToCloudinary(files[i], {
+            resourceType: 'image',
+            target: 'bundle-image',
+            onProgress: (pct) => {
+              const overall = Math.round(((i + pct / 100) / files.length) * 100);
+              setUploadProgress(overall);
+            },
+          });
+          imageUrls.push(url);
+        }
+        response = await api.post(`/bundles/${bundleId}/images`, { image_urls: imageUrls }, { timeout: 60000 });
+      } catch (directErr) {
+        console.warn('Direct Cloudinary bundle image upload failed, falling back to server upload:', directErr);
+        const formData = new FormData();
+        files.forEach((file) => formData.append('images', file));
+        response = await api.post(`/bundles/${bundleId}/images`, formData, {
+          timeout: 120000,
+          onUploadProgress: (progressEvent) => {
+            if (progressEvent.total) {
+              setUploadProgress(Math.round((progressEvent.loaded * 100) / progressEvent.total));
+            }
+          },
+        });
+      }
+
+      const newImages = response.data?.images || [];
+      if (newImages.length === 0) {
+        throw new Error(response.data?.details || 'No images were uploaded. Please try again.');
+      }
+
+      setEditingItem((prev) => {
+        if (!prev || prev.id !== bundleId) return prev;
+        const merged = [...(prev.images || []), ...newImages];
+        syncBundleImagesInBundles(bundleId, merged);
+        return { ...prev, images: merged };
       });
-      
-      const newImages = response.data.images || [];
-      setEditingItem((prev) => ({
-        ...prev,
-        images: [...(prev.images || []), ...newImages],
-      }));
-      
-      // Reset file input
-      e.target.value = '';
+
+      setSuccess(`${newImages.length} image(s) uploaded successfully!`);
+      setTimeout(() => setSuccess(''), 4000);
     } catch (err) {
       console.error('Error uploading images:', err);
-      setError('Failed to upload images');
+      setError(err.response?.data?.details || err.response?.data?.error || err.message || 'Failed to upload images');
     } finally {
-      setLoading(false);
+      e.target.value = '';
+      setUploadingImagesKey(null);
+      setUploadProgress(null);
     }
   };
 
@@ -341,27 +459,37 @@ const InventoryManager = () => {
     if (!window.confirm('Delete this image?')) return;
 
     try {
+      setError('');
       await api.delete(`/products/images/${imageId}`);
       setEditingItem((prev) => {
         if (!prev || !prev.variants) return prev;
+        let nextImages = null;
         const updatedVariants = prev.variants.map((v) => {
           if (v.id === variantId) {
-            return { ...v, images: (v.images || []).filter((img) => img.id !== imageId) };
+            nextImages = (v.images || []).filter((img) => img.id !== imageId);
+            return { ...v, images: nextImages };
           }
           return v;
         });
+        if (nextImages) {
+          syncVariantImagesInProducts(prev.id, variantId, nextImages);
+        }
         return { ...prev, variants: updatedVariants };
       });
+      setSuccess('Image deleted');
+      setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
       console.error('Error deleting variant image:', err);
-      setError('Failed to delete image');
+      setError(err.response?.data?.error || 'Failed to delete image');
     }
   };
 
   const handleMoveVariantImage = async (e, variantId, index, direction) => {
     e.stopPropagation();
+    setError('');
     setEditingItem((prev) => {
       if (!prev || !prev.variants) return prev;
+      let nextImages = null;
       const updatedVariants = prev.variants.map((v) => {
         if (v.id === variantId) {
           const images = [...(v.images || [])];
@@ -376,88 +504,153 @@ const InventoryManager = () => {
             ...img,
             is_primary: idx === 0,
           }));
+          nextImages = updatedImages;
 
           // Persist reorder to backend
           const imageIds = updatedImages.map((img) => img.id);
           api.put(`/products/variants/${variantId}/images/reorder`, { imageIds }).catch((err) => {
             console.error('Error reordering variant images:', err);
+            setError(err.response?.data?.error || 'Failed to save image order');
           });
 
           return { ...v, images: updatedImages };
         }
         return v;
       });
+      if (nextImages) {
+        syncVariantImagesInProducts(prev.id, variantId, nextImages);
+      }
       return { ...prev, variants: updatedVariants };
     });
   };
 
   const handleAddVariantImages = async (e, variantId) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0 || !editingItem) return;
 
-    const formData = new FormData();
-    for (let i = 0; i < files.length; i++) {
-      formData.append('images', files[i]);
-    }
+    const productId = editingItem.id;
+    setUploadingImagesKey(`variant-${variantId}`);
+    setUploadProgress(0);
+    setError('');
+    setSuccess('');
 
     try {
-      setLoading(true);
-      const response = await api.post(`/products/variants/${variantId}/images`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      let response;
+      try {
+        const imageUrls = [];
+        for (let i = 0; i < files.length; i++) {
+          const url = await uploadFileDirectToCloudinary(files[i], {
+            resourceType: 'image',
+            target: 'product-image',
+            onProgress: (pct) => {
+              const overall = Math.round(((i + pct / 100) / files.length) * 100);
+              setUploadProgress(overall);
+            },
+          });
+          imageUrls.push(url);
+        }
+        response = await api.post(`/products/variants/${variantId}/images`, { image_urls: imageUrls }, { timeout: 60000 });
+      } catch (directErr) {
+        console.warn('Direct Cloudinary variant image upload failed, falling back to server upload:', directErr);
+        const formData = new FormData();
+        files.forEach((file) => formData.append('images', file));
+        response = await api.post(`/products/variants/${variantId}/images`, formData, {
+          timeout: 120000,
+          onUploadProgress: (progressEvent) => {
+            if (progressEvent.total) {
+              setUploadProgress(Math.round((progressEvent.loaded * 100) / progressEvent.total));
+            }
+          },
+        });
+      }
 
-      const newImages = response.data.images || [];
+      const newImages = response.data?.images || [];
+      if (newImages.length === 0) {
+        throw new Error(response.data?.details || 'No images were uploaded. Please try again.');
+      }
+
       setEditingItem((prev) => {
-        if (!prev || !prev.variants) return prev;
+        if (!prev || prev.id !== productId || !prev.variants) return prev;
+        let nextImages = null;
         const updatedVariants = prev.variants.map((v) => {
           if (v.id === variantId) {
-            return { ...v, images: [...(v.images || []), ...newImages] };
+            nextImages = [...(v.images || []), ...newImages];
+            return { ...v, images: nextImages };
           }
           return v;
         });
+        if (nextImages) {
+          syncVariantImagesInProducts(productId, variantId, nextImages);
+        }
         return { ...prev, variants: updatedVariants };
       });
 
-      e.target.value = '';
+      setSuccess(`${newImages.length} image(s) uploaded successfully!`);
+      setTimeout(() => setSuccess(''), 4000);
     } catch (err) {
       console.error('Error uploading variant images:', err);
-      setError('Failed to upload images');
+      setError(err.response?.data?.details || err.response?.data?.error || err.message || 'Failed to upload images');
     } finally {
-      setLoading(false);
+      e.target.value = '';
+      setUploadingImagesKey(null);
+      setUploadProgress(null);
     }
   };
 
   const handleUploadVariantVideo = async (e, variantId) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !editingItem) return;
 
-    const formData = new FormData();
-    formData.append('video', file);
+    const productId = editingItem.id;
+    setUploadingVideoKey(`variant-${variantId}`);
+    setUploadProgress(0);
+    setError('');
+    setSuccess('');
 
     try {
-      setVideoUploading(true);
-      setError('');
-      const response = await api.post(`/products/variants/${variantId}/video`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: 300000,
-      });
-
-      const videoUrl = response.data.video_url;
-      setEditingItem((prev) => {
-        if (!prev || !prev.variants) return prev;
-        const updatedVariants = prev.variants.map((v) => {
-          if (v.id === variantId) {
-            return { ...v, video_url: videoUrl };
-          }
-          return v;
+      let response;
+      try {
+        const uploadedUrl = await uploadFileDirectToCloudinary(file, {
+          resourceType: 'video',
+          target: 'variant-video',
+          onProgress: setUploadProgress,
         });
+        response = await api.post(
+          `/products/variants/${variantId}/video`,
+          { video_url: uploadedUrl },
+          { timeout: 60000 }
+        );
+      } catch (directErr) {
+        console.warn('Direct Cloudinary variant video upload failed, falling back to server upload:', directErr);
+        const formData = new FormData();
+        formData.append('video', file);
+        response = await api.post(`/products/variants/${variantId}/video`, formData, {
+          timeout: 300000,
+          onUploadProgress: (progressEvent) => {
+            if (progressEvent.total) {
+              setUploadProgress(Math.round((progressEvent.loaded * 100) / progressEvent.total));
+            }
+          },
+        });
+      }
+
+      const videoUrl = response.data?.video_url;
+      if (!videoUrl) {
+        throw new Error('Video upload did not return a video URL.');
+      }
+
+      setEditingItem((prev) => {
+        if (!prev || prev.id !== productId || !prev.variants) return prev;
+        const updatedVariants = prev.variants.map((v) =>
+          v.id === variantId ? { ...v, video_url: videoUrl } : v
+        );
         return { ...prev, video_url: videoUrl, variants: updatedVariants };
       });
 
       // Update product list
       setProducts((prev) =>
         prev.map((p) => {
-          if (p.id === editingItem?.id) {
+          if (p.id === productId) {
             const updatedVariants = (p.variants || []).map((v) =>
               v.id === variantId ? { ...v, video_url: videoUrl } : v
             );
@@ -469,12 +662,13 @@ const InventoryManager = () => {
 
       setSuccess('Video uploaded successfully!');
       setTimeout(() => setSuccess(''), 4000);
-      e.target.value = '';
     } catch (err) {
       console.error('Error uploading variant video:', err);
-      setError(err.response?.data?.error || err.response?.data?.details || 'Failed to upload video');
+      setError(err.response?.data?.details || err.response?.data?.error || err.message || 'Failed to upload video');
     } finally {
-      setVideoUploading(false);
+      e.target.value = '';
+      setUploadingVideoKey(null);
+      setUploadProgress(null);
     }
   };
 
@@ -524,22 +718,46 @@ const InventoryManager = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const formData = new FormData();
-    formData.append('video', file);
+    setUploadingVideoKey(`bundle-${bundleId}`);
+    setUploadProgress(0);
+    setError('');
+    setSuccess('');
 
     try {
-      setVideoUploading(true);
-      setError('');
-      const response = await api.post(`/bundles/${bundleId}/video`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: 300000,
-      });
+      let response;
+      try {
+        const uploadedUrl = await uploadFileDirectToCloudinary(file, {
+          resourceType: 'video',
+          target: 'bundle-video',
+          onProgress: setUploadProgress,
+        });
+        response = await api.post(
+          `/bundles/${bundleId}/video`,
+          { video_url: uploadedUrl },
+          { timeout: 60000 }
+        );
+      } catch (directErr) {
+        console.warn('Direct Cloudinary bundle video upload failed, falling back to server upload:', directErr);
+        const formData = new FormData();
+        formData.append('video', file);
+        response = await api.post(`/bundles/${bundleId}/video`, formData, {
+          timeout: 300000,
+          onUploadProgress: (progressEvent) => {
+            if (progressEvent.total) {
+              setUploadProgress(Math.round((progressEvent.loaded * 100) / progressEvent.total));
+            }
+          },
+        });
+      }
 
-      const videoUrl = response.data.video_url;
-      setEditingItem((prev) => ({
-        ...prev,
-        video_url: videoUrl,
-      }));
+      const videoUrl = response.data?.video_url;
+      if (!videoUrl) {
+        throw new Error('Video upload did not return a video URL.');
+      }
+
+      setEditingItem((prev) =>
+        prev && prev.id === bundleId ? { ...prev, video_url: videoUrl } : prev
+      );
 
       setBundles((prev) =>
         prev.map((b) => (b.id === bundleId ? { ...b, video_url: videoUrl } : b))
@@ -547,12 +765,13 @@ const InventoryManager = () => {
 
       setSuccess('Bundle video uploaded successfully!');
       setTimeout(() => setSuccess(''), 4000);
-      e.target.value = '';
     } catch (err) {
       console.error('Error uploading bundle video:', err);
-      setError(err.response?.data?.error || err.response?.data?.details || 'Failed to upload video');
+      setError(err.response?.data?.details || err.response?.data?.error || err.message || 'Failed to upload video');
     } finally {
-      setVideoUploading(false);
+      e.target.value = '';
+      setUploadingVideoKey(null);
+      setUploadProgress(null);
     }
   };
 
@@ -1039,6 +1258,19 @@ const InventoryManager = () => {
               </button>
             </div>
 
+            {error && (
+              <div className="mb-4 p-3 bg-red-50 border-l-4 border-red-500 text-red-700 text-sm flex items-start rounded-r">
+                <AlertCircle className="h-4 w-4 mr-2 mt-0.5 flex-shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+            {success && (
+              <div className="mb-4 p-3 bg-green-50 border-l-4 border-green-500 text-green-700 text-sm flex items-start rounded-r">
+                <CheckCircle className="h-4 w-4 mr-2 mt-0.5 flex-shrink-0" />
+                <span>{success}</span>
+              </div>
+            )}
+
             <form onSubmit={handleUpdate} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -1146,16 +1378,24 @@ const InventoryManager = () => {
                           <div className="space-y-3">
                             {/* Upload button for this variant */}
                             <div>
-                              <label className="flex items-center gap-2 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-colors cursor-pointer w-fit text-xs">
-                                <Upload size={14} />
-                                <span className="font-medium">Add Images</span>
+                              <label className={`flex items-center gap-2 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-colors w-fit text-xs ${imagesUploading || videoUploading || loading ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                                {uploadingImagesKey === `variant-${variant.id}` ? (
+                                  <RefreshCw size={14} className="animate-spin" />
+                                ) : (
+                                  <Upload size={14} />
+                                )}
+                                <span className="font-medium">
+                                  {uploadingImagesKey === `variant-${variant.id}`
+                                    ? `Uploading...${uploadProgress !== null ? ` ${uploadProgress}%` : ''}`
+                                    : 'Add Images'}
+                                </span>
                                 <input
                                   type="file"
                                   accept="image/*"
                                   multiple
                                   className="hidden"
                                   onChange={(e) => handleAddVariantImages(e, variant.id)}
-                                  disabled={loading}
+                                  disabled={loading || imagesUploading || videoUploading}
                                 />
                               </label>
                             </div>
@@ -1258,15 +1498,23 @@ const InventoryManager = () => {
                                 className="w-full max-h-44 rounded-lg bg-black object-contain shadow-sm"
                               />
                               <div className="flex items-center gap-2 pt-1">
-                                <label className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors cursor-pointer text-xs font-medium shadow-sm">
-                                  <Upload size={13} />
-                                  <span>{videoUploading ? 'Uploading...' : 'Replace Video'}</span>
+                                <label className={`flex items-center gap-1.5 px-3 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors text-xs font-medium shadow-sm ${videoUploading || imagesUploading || loading ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                                  {uploadingVideoKey === `variant-${variant.id}` ? (
+                                    <RefreshCw size={13} className="animate-spin" />
+                                  ) : (
+                                    <Upload size={13} />
+                                  )}
+                                  <span>
+                                    {uploadingVideoKey === `variant-${variant.id}`
+                                      ? `Uploading...${uploadProgress !== null ? ` ${uploadProgress}%` : ''}`
+                                      : 'Replace Video'}
+                                  </span>
                                   <input
                                     type="file"
                                     accept="video/*"
                                     className="hidden"
                                     onChange={(e) => handleUploadVariantVideo(e, variant.id)}
-                                    disabled={videoUploading || loading}
+                                    disabled={videoUploading || imagesUploading || loading}
                                   />
                                 </label>
                                 <button
@@ -1282,15 +1530,23 @@ const InventoryManager = () => {
                             </div>
                           ) : (
                             <div>
-                              <label className="flex items-center gap-2 px-3 py-1.5 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 rounded-lg transition-colors cursor-pointer w-fit text-xs font-medium">
-                                <Upload size={14} />
-                                <span>{videoUploading ? 'Uploading Video...' : 'Add Video'}</span>
+                              <label className={`flex items-center gap-2 px-3 py-1.5 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 rounded-lg transition-colors w-fit text-xs font-medium ${videoUploading || imagesUploading || loading ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                                {uploadingVideoKey === `variant-${variant.id}` ? (
+                                  <RefreshCw size={14} className="animate-spin" />
+                                ) : (
+                                  <Upload size={14} />
+                                )}
+                                <span>
+                                  {uploadingVideoKey === `variant-${variant.id}`
+                                    ? `Uploading Video...${uploadProgress !== null ? ` ${uploadProgress}%` : ''}`
+                                    : 'Add Video'}
+                                </span>
                                 <input
                                   type="file"
                                   accept="video/*"
                                   className="hidden"
                                   onChange={(e) => handleUploadVariantVideo(e, variant.id)}
-                                  disabled={videoUploading || loading}
+                                  disabled={videoUploading || imagesUploading || loading}
                                 />
                               </label>
                               <p className="text-[11px] text-gray-400 mt-1">Accepts MP4, MOV, WebM</p>
@@ -1310,16 +1566,24 @@ const InventoryManager = () => {
                   <div className="border border-gray-200 rounded-lg p-4 bg-gray-50 space-y-3">
                     {/* Upload button */}
                     <div>
-                      <label className="flex items-center gap-2 px-4 py-2 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-colors cursor-pointer w-fit">
-                        <Upload size={16} />
-                        <span className="text-sm font-medium">Add Images</span>
+                      <label className={`flex items-center gap-2 px-4 py-2 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-colors w-fit ${imagesUploading || videoUploading || loading ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                        {uploadingImagesKey === `bundle-${editingItem.id}` ? (
+                          <RefreshCw size={16} className="animate-spin" />
+                        ) : (
+                          <Upload size={16} />
+                        )}
+                        <span className="text-sm font-medium">
+                          {uploadingImagesKey === `bundle-${editingItem.id}`
+                            ? `Uploading...${uploadProgress !== null ? ` ${uploadProgress}%` : ''}`
+                            : 'Add Images'}
+                        </span>
                         <input
                           type="file"
                           accept="image/*"
                           multiple
                           className="hidden"
                           onChange={handleAddBundleImages}
-                          disabled={loading}
+                          disabled={loading || imagesUploading || videoUploading}
                         />
                       </label>
                       <p className="text-xs text-gray-500 mt-1">Upload up to 10 images at once. JPG, PNG, WebP.</p>
@@ -1435,15 +1699,23 @@ const InventoryManager = () => {
                           className="w-full max-h-56 rounded-lg bg-black object-contain shadow-sm"
                         />
                         <div className="flex items-center gap-2 pt-1">
-                          <label className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors cursor-pointer text-xs font-medium shadow-sm">
-                            <Upload size={13} />
-                            <span>{videoUploading ? 'Uploading...' : 'Replace Video'}</span>
+                          <label className={`flex items-center gap-1.5 px-3 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors text-xs font-medium shadow-sm ${videoUploading || imagesUploading || loading ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                            {uploadingVideoKey === `bundle-${editingItem.id}` ? (
+                              <RefreshCw size={13} className="animate-spin" />
+                            ) : (
+                              <Upload size={13} />
+                            )}
+                            <span>
+                              {uploadingVideoKey === `bundle-${editingItem.id}`
+                                ? `Uploading...${uploadProgress !== null ? ` ${uploadProgress}%` : ''}`
+                                : 'Replace Video'}
+                            </span>
                             <input
                               type="file"
                               accept="video/*"
                               className="hidden"
                               onChange={(e) => handleUploadBundleVideo(e, editingItem.id)}
-                              disabled={videoUploading || loading}
+                              disabled={videoUploading || imagesUploading || loading}
                             />
                           </label>
                           <button
@@ -1459,17 +1731,23 @@ const InventoryManager = () => {
                       </div>
                     ) : (
                       <div>
-                        <label className="flex items-center gap-2 px-4 py-2 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 rounded-lg transition-colors cursor-pointer w-fit">
-                          <Upload size={16} />
+                        <label className={`flex items-center gap-2 px-4 py-2 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 rounded-lg transition-colors w-fit ${videoUploading || imagesUploading || loading ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                          {uploadingVideoKey === `bundle-${editingItem.id}` ? (
+                            <RefreshCw size={16} className="animate-spin" />
+                          ) : (
+                            <Upload size={16} />
+                          )}
                           <span className="text-sm font-medium">
-                            {videoUploading ? 'Uploading Video...' : 'Add Video'}
+                            {uploadingVideoKey === `bundle-${editingItem.id}`
+                              ? `Uploading Video...${uploadProgress !== null ? ` ${uploadProgress}%` : ''}`
+                              : 'Add Video'}
                           </span>
                           <input
                             type="file"
                             accept="video/*"
                             className="hidden"
                             onChange={(e) => handleUploadBundleVideo(e, editingItem.id)}
-                            disabled={videoUploading || loading}
+                            disabled={videoUploading || imagesUploading || loading}
                           />
                         </label>
                         <p className="text-xs text-gray-500 mt-1">Upload MP4, MOV, or WebM video for this bundle.</p>
@@ -1489,8 +1767,8 @@ const InventoryManager = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center justify-center gap-2 transition-colors text-sm sm:text-base"
-                  disabled={loading}
+                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center justify-center gap-2 transition-colors text-sm sm:text-base disabled:opacity-60 disabled:cursor-not-allowed"
+                  disabled={loading || imagesUploading || videoUploading}
                 >
                   {loading ? (
                     <RefreshCw className="animate-spin h-4 w-4" />
