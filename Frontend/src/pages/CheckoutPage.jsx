@@ -22,6 +22,7 @@ import {
   isNigeria as checkIsNigeria
 } from '../utils/shippingRates';
 import { UK_TRANSFER_METHOD, useNgnPerGbp, toGbp, formatGbp, addQuoteToNote } from '../utils/ukBankTransfer';
+import { reconcileGuestCartSalePricing } from '../utils/salePricing';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
 const WHATSAPP_NUMBER = '2348104117122';
@@ -1320,7 +1321,15 @@ const CheckoutPage = () => {
       const guestCartData = localStorage.getItem('guestCart');
       if (guestCartData) {
         try {
-          const guestCart = JSON.parse(guestCartData);
+          const rawGuestCart = JSON.parse(guestCartData);
+          const { cart: guestCart, changed } = reconcileGuestCartSalePricing(rawGuestCart, country);
+          if (changed) {
+            try {
+              localStorage.setItem('guestCart', JSON.stringify(guestCart));
+            } catch (e) {
+              console.error('Error persisting reconciled guest cart:', e);
+            }
+          }
           setCart(guestCart);
           setIsGuest(true);
           setLoading(false);
@@ -2761,14 +2770,31 @@ const CheckoutPage = () => {
                                 </div>
                               )}
                               <div className="mt-2 flex items-center justify-between">
-                                <span className="text-xs text-Accent font-Jost">
-                                  {price.toLocaleString('en-NG', {
-                                    style: 'currency',
-                                    currency: 'NGN',
-                                    minimumFractionDigits: 0,
-                                    maximumFractionDigits: 0,
-                                  })} each
-                                </span>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs text-Accent font-Jost">
+                                    {price.toLocaleString('en-NG', {
+                                      style: 'currency',
+                                      currency: 'NGN',
+                                      minimumFractionDigits: 0,
+                                      maximumFractionDigits: 0,
+                                    })} each
+                                  </span>
+                                  {Boolean(item.is_on_sale) && Number(item.original_price) > price && (
+                                    <>
+                                      <span className="text-[11px] text-gray-400 line-through font-Jost">
+                                        {Number(item.original_price).toLocaleString('en-NG', {
+                                          style: 'currency',
+                                          currency: 'NGN',
+                                          minimumFractionDigits: 0,
+                                          maximumFractionDigits: 0,
+                                        })}
+                                      </span>
+                                      <span className="bg-red-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded uppercase">
+                                        {item.discount_percentage || 20}% OFF
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
                                 <span className="font-semibold text-Primarycolor font-Manrope">
                                   {itemTotal.toLocaleString('en-NG', {
                                     style: 'currency',

@@ -3,8 +3,48 @@ import sql from '../db/index.js';
 import { v2 as cloudinary } from 'cloudinary';
 import fs from 'fs/promises';
 import dotenv from 'dotenv';
+import { getSalePricing } from '../utils/salePricing.js';
 
 dotenv.config();
+
+const decorateProductWithSale = (product) => {
+  const variants = Array.isArray(product?.variants) ? product.variants : [];
+  const hasAnyStock = variants.some(
+    (v) => Array.isArray(v?.sizes) && v.sizes.some((s) => (Number(s.stock_quantity) || 0) > 0)
+  );
+  const isAllOutOfStock = variants.length > 0 && !hasAnyStock;
+  const isPreorder = isAllOutOfStock && Boolean(product?.allow_preorder);
+  const pricing = getSalePricing(product?.price, { isSoldOut: isAllOutOfStock, isPreorder });
+
+  return {
+    ...product,
+    price: pricing.price,
+    original_price: pricing.original_price,
+    discount_percentage: pricing.discount_percentage,
+    is_on_sale: pricing.is_on_sale,
+    is_sold_out: isAllOutOfStock && !isPreorder,
+  };
+};
+
+const decorateBundleWithSale = (bundle) => {
+  const allVariants = Array.isArray(bundle?.items?.[0]?.all_variants)
+    ? bundle.items[0].all_variants
+    : [];
+  const hasAnyStock = allVariants.some(
+    (v) => Array.isArray(v?.sizes) && v.sizes.some((s) => (Number(s.stock_quantity) || 0) > 0)
+  );
+  const isOutOfStock = allVariants.length > 0 && !hasAnyStock;
+  const pricing = getSalePricing(bundle?.price, { isSoldOut: isOutOfStock, isPreorder: false });
+
+  return {
+    ...bundle,
+    price: pricing.price,
+    original_price: pricing.original_price,
+    discount_percentage: pricing.discount_percentage,
+    is_on_sale: pricing.is_on_sale,
+    is_sold_out: isOutOfStock,
+  };
+};
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -145,7 +185,7 @@ export const getProductById = async (req, res) => {
       
       if (bundle && bundle.id) {
         console.log('🔥 DEBUG: Returning bundle data for id:', id);
-        return res.json({ type: 'bundle', data: bundle });
+        return res.json({ type: 'bundle', data: decorateBundleWithSale(bundle) });
       } else {
         console.log('🔥 DEBUG: Bundle not found for id:', id);
         return res.status(404).json({ error: 'Bundle not found' });
@@ -206,7 +246,7 @@ export const getProductById = async (req, res) => {
       
       if (product && product.id) {
         console.log('🔥 DEBUG: Returning product data for id:', id);
-        return res.json({ type: 'product', data: product });
+        return res.json({ type: 'product', data: decorateProductWithSale(product) });
       } else {
         console.log('🔥 DEBUG: Product not found for id:', id);
         return res.status(404).json({ error: 'Product not found' });
@@ -268,7 +308,7 @@ export const getProductById = async (req, res) => {
 
     if (bundle && bundle.id) {
       console.log('🔥 DEBUG: Found bundle in default behavior, returning bundle data');
-      return res.json({ type: 'bundle', data: bundle });
+      return res.json({ type: 'bundle', data: decorateBundleWithSale(bundle) });
     }
 
     console.log('🔥 DEBUG: Bundle not found in default behavior, checking product');
@@ -322,7 +362,7 @@ export const getProductById = async (req, res) => {
 
     if (product && product.id) {
       console.log('🔥 DEBUG: Found product in default behavior, returning product data');
-      return res.json({ type: 'product', data: product });
+      return res.json({ type: 'product', data: decorateProductWithSale(product) });
     }
 
     console.log('🔥 DEBUG: Neither bundle nor product found for id:', id);
@@ -349,12 +389,30 @@ export const getSiblingBundle = async (req, res) => {
     if (!currentBundle) return res.status(404).json({ error: 'Bundle not found' });
     const [sibling] = await sql`
       SELECT b.id, b.bundle_price AS price, b.bundle_type,
+        (
+          SELECT COALESCE(SUM(vs.stock_quantity), 0)
+          FROM product_variants pv_s
+          JOIN variant_sizes vs ON vs.variant_id = pv_s.id
+          WHERE pv_s.product_id = b.product_id AND pv_s.is_active = TRUE
+        ) AS total_stock,
         COALESCE((SELECT COALESCE(json_agg(image_url ORDER BY COALESCE(bi.sort_order, 0) ASC, bi.is_primary DESC, bi.id ASC), '[]'::json) FROM bundle_images bi WHERE bi.bundle_id = b.id), '[]'::json) AS images
       FROM bundles b
       WHERE b.product_id = ${currentBundle.product_id} AND b.bundle_type = ${targetType} AND b.is_active = TRUE
       LIMIT 1`;
     if (!sibling) return res.status(404).json({ error: 'Sibling bundle not found' });
-    return res.json({ id: sibling.id, price: sibling.price, bundle_type: sibling.bundle_type, images: sibling.images });
+    const hasStockInfo = sibling.total_stock !== undefined && sibling.total_stock !== null;
+    const isOutOfStock = hasStockInfo ? Number(sibling.total_stock) <= 0 : false;
+    const pricing = getSalePricing(sibling.price, { isSoldOut: isOutOfStock });
+    return res.json({
+      id: sibling.id,
+      price: pricing.price,
+      original_price: pricing.original_price,
+      discount_percentage: pricing.discount_percentage,
+      is_on_sale: pricing.is_on_sale,
+      is_sold_out: isOutOfStock,
+      bundle_type: sibling.bundle_type,
+      images: sibling.images
+    });
   } catch (err) {
     console.error('Get sibling bundle error:', err);
     return res.status(500).json({ error: 'Server error' });

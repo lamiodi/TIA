@@ -6,6 +6,7 @@ import { AuthContext } from '../context/AuthContext';
 import { CurrencyContext } from '../pages/CurrencyContext';
 import imgWhite from '../assets/im/IMG_6222.PNG';
 import { getCardImageUrl, optimizeCloudinaryVideoUrl } from '../utils/imageUtils';
+import { getSalePricing, resolveDisplayPricing } from '../utils/salePricing';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
 
@@ -45,7 +46,9 @@ const ProductGrid = () => {
       
       // 0 = Available/in-stock, 1 = Out-of-stock pre-order, 2 = Sold out
       const getAvailabilityRank = (product) => {
-        if (!product?.is_product) return 0;
+        if (!product?.is_product) {
+          return product?.is_sold_out ? (product.allow_preorder ? 1 : 2) : 0;
+        }
         const sizes = product.sizes || [];
         const isOutOfStock = Array.isArray(sizes) && sizes.length > 0 &&
           sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
@@ -122,13 +125,19 @@ const ProductGrid = () => {
     const bundleId = bundleProduct ? bundleProduct.id : '';
     
     // Keep only the All White 5-in-1 promo card
+    const promoSoldOut = Boolean(bundleProduct?.is_sold_out);
+    const promoPricing = getSalePricing(98000, { isSoldOut: promoSoldOut });
     const promoCards = bundleId ? [
       {
         id: bundleId,
         is_promo: true,
         preloadColor: 'White',
         name: '5-in-1 Premium Boxers – All White',
-        price: '98000',
+        price: promoPricing.price,
+        original_price: promoPricing.original_price,
+        discount_percentage: promoPricing.discount_percentage,
+        is_on_sale: promoPricing.is_on_sale,
+        is_sold_out: promoSoldOut,
         image: imgWhite,
         is_product: false,
         bundle_types: ['5-in-1']
@@ -346,11 +355,12 @@ const ProductCard = ({ product, onImageError, priority = false }) => {
   }
   
   // Calculate stock status
-  const isOutOfStock = is_product && sizes && Array.isArray(sizes) 
-    ? sizes.every(s => (Number(s.stock_quantity) || 0) <= 0)
-    : false;
+  const isOutOfStock = is_product
+    ? (sizes && Array.isArray(sizes) && sizes.length > 0 ? sizes.every(s => (Number(s.stock_quantity) || 0) <= 0) : false)
+    : Boolean(product.is_sold_out);
     
-  const isPreorder = is_product && isOutOfStock && allow_preorder;
+  const isPreorder = isOutOfStock && allow_preorder;
+  const pricing = resolveDisplayPricing(product, { isSoldOut: isOutOfStock, isPreorder });
   
   const productUrl = is_promo
     ? `/bundle/${id}?preloadBundle=5-in-1&preloadColor=${preloadColor}`
@@ -358,10 +368,10 @@ const ProductCard = ({ product, onImageError, priority = false }) => {
       ? `/product/${id}${variantId ? `?variant=${variantId}` : ''}`
       : `/bundle/${id}`;
   
-  const parsedPrice = parseFloat(price) || 0;
   const isUSD = currency === 'USD' || country !== 'Nigeria';
   const safeRate = (typeof exchangeRate === 'number' && exchangeRate >= 100) ? exchangeRate : 1529.26;
-  const displayPrice = isUSD ? (parsedPrice / safeRate) : parsedPrice;
+  const displayPrice = isUSD ? (pricing.price / safeRate) : pricing.price;
+  const displayOriginalPrice = isUSD ? (pricing.original_price / safeRate) : pricing.original_price;
   const displayCurrency = isUSD ? 'USD' : 'NGN';
 
   const optimizedImage = useMemo(() => getCardImageUrl(image, 550), [image]);
@@ -473,6 +483,10 @@ const ProductCard = ({ product, onImageError, priority = false }) => {
               <span className="bg-red-600 text-white text-xs px-3 py-1.5 rounded-full font-semibold shadow-md backdrop-blur-sm">
                 Sold Out
               </span>
+            ) : pricing.is_on_sale ? (
+              <span className="bg-red-600 text-white text-xs px-3 py-1.5 rounded-full font-semibold shadow-md backdrop-blur-sm">
+                {pricing.discount_percentage}% OFF
+              </span>
             ) : null}
           </div>
 
@@ -500,14 +514,26 @@ const ProductCard = ({ product, onImageError, priority = false }) => {
           <h3 className="text-sm sm:text-base font-semibold font-Manrope text-Primarycolor mb-2 line-clamp-2 leading-tight group-hover:text-Primarycolor transition-colors duration-200">
             {displayName}
           </h3>
-          <p className="text-lg sm:text-xl font-semibold font-Manrope text-Accent">
-            {Number(displayPrice).toLocaleString(isUSD ? 'en-US' : 'en-NG', { 
-              style: 'currency', 
-              currency: displayCurrency,
-              minimumFractionDigits: 0,
-              maximumFractionDigits: isUSD ? 2 : 0
-            })}
-          </p>
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <p className="text-lg sm:text-xl font-semibold font-Manrope text-Accent">
+              {Number(displayPrice).toLocaleString(isUSD ? 'en-US' : 'en-NG', { 
+                style: 'currency', 
+                currency: displayCurrency,
+                minimumFractionDigits: 0,
+                maximumFractionDigits: isUSD ? 2 : 0
+              })}
+            </p>
+            {pricing.is_on_sale && (
+              <p className="text-xs sm:text-sm font-normal font-Manrope text-gray-400 line-through">
+                {Number(displayOriginalPrice).toLocaleString(isUSD ? 'en-US' : 'en-NG', { 
+                  style: 'currency', 
+                  currency: displayCurrency,
+                  minimumFractionDigits: 0,
+                  maximumFractionDigits: isUSD ? 2 : 0
+                })}
+              </p>
+            )}
+          </div>
         </div>
       </Link>
       

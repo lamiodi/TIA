@@ -4,6 +4,7 @@ import axios from 'axios';
 import { AuthContext } from '../context/AuthContext';
 import { CurrencyContext } from '../pages/CurrencyContext';
 import { getCardImageUrl, optimizeCloudinaryVideoUrl } from '../utils/imageUtils';
+import { resolveDisplayPricing } from '../utils/salePricing';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
 
@@ -240,11 +241,12 @@ const ProductCard = ({ product, onImageError, priority }) => {
     : false;
     
   const isPreorder = isOutOfStock && allow_preorder;
+  const pricing = resolveDisplayPricing(product, { isSoldOut: isOutOfStock, isPreorder });
   
-  const parsedPrice = parseFloat(price) || 0;
   const isUSD = currency === 'USD' || country !== 'Nigeria';
   const safeRate = (typeof exchangeRate === 'number' && exchangeRate >= 100) ? exchangeRate : 1529.26;
-  const displayPrice = isUSD ? (parsedPrice / safeRate) : parsedPrice;
+  const displayPrice = isUSD ? (pricing.price / safeRate) : pricing.price;
+  const displayOriginalPrice = isUSD ? (pricing.original_price / safeRate) : pricing.original_price;
   const displayCurrency = isUSD ? 'USD' : 'NGN';
   
   const optimizedImage = useMemo(() => getCardImageUrl(image, 480), [image]);
@@ -355,6 +357,10 @@ const ProductCard = ({ product, onImageError, priority }) => {
               <span className="bg-red-600 text-white text-xs px-3 py-1.5 rounded-full font-semibold shadow-md backdrop-blur-sm">
                 Sold Out
               </span>
+            ) : pricing.is_on_sale ? (
+              <span className="bg-red-600 text-white text-xs px-3 py-1.5 rounded-full font-semibold shadow-md backdrop-blur-sm">
+                {pricing.discount_percentage}% OFF
+              </span>
             ) : null}
           </div>
         </div>
@@ -362,14 +368,26 @@ const ProductCard = ({ product, onImageError, priority }) => {
           <h3 className="text-sm sm:text-base font-semibold text-Primarycolor mb-2 line-clamp-2 leading-tight group-hover:text-Primarycolor transition-colors duration-200 font-Manrope">
             {displayName}
           </h3>
-          <p className="text-lg sm:text-xl font-semibold font-Manrope text-Accent mt-auto">
-            {Number(displayPrice).toLocaleString(isUSD ? 'en-US' : 'en-NG', { 
-              style: 'currency', 
-              currency: displayCurrency,
-              minimumFractionDigits: 0,
-              maximumFractionDigits: isUSD ? 2 : 0
-            })}
-          </p>
+          <div className="flex items-baseline gap-2 flex-wrap mt-auto">
+            <p className="text-lg sm:text-xl font-semibold font-Manrope text-Accent">
+              {Number(displayPrice).toLocaleString(isUSD ? 'en-US' : 'en-NG', { 
+                style: 'currency', 
+                currency: displayCurrency,
+                minimumFractionDigits: 0,
+                maximumFractionDigits: isUSD ? 2 : 0
+              })}
+            </p>
+            {pricing.is_on_sale && (
+              <p className="text-xs sm:text-sm font-normal font-Manrope text-gray-400 line-through">
+                {Number(displayOriginalPrice).toLocaleString(isUSD ? 'en-US' : 'en-NG', { 
+                  style: 'currency', 
+                  currency: displayCurrency,
+                  minimumFractionDigits: 0,
+                  maximumFractionDigits: isUSD ? 2 : 0
+                })}
+              </p>
+            )}
+          </div>
         </div>
       </Link>
       <div className="p-3 sm:p-4 pt-1">

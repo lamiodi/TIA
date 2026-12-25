@@ -7,6 +7,7 @@ import Button from '../components/Button';
 import { useAuth } from '../context/AuthContext';
 import { CurrencyContext } from '../pages/CurrencyContext';
 import { getCardImageUrl, optimizeCloudinaryVideoUrl } from '../utils/imageUtils';
+import { resolveDisplayPricing } from '../utils/salePricing';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL
   ? `${import.meta.env.VITE_API_BASE_URL}/api`
@@ -58,7 +59,12 @@ const SearchResults = () => {
           id: item.id,
           name: item.name,
           price: item.price,
+          original_price: item.original_price,
+          discount_percentage: item.discount_percentage,
+          is_on_sale: item.is_on_sale,
+          is_sold_out: item.is_sold_out,
           image: item.image,
+          video_url: item.video_url || null,
           created_at: item.created_at,
           allow_preorder: item.allow_preorder
         };
@@ -93,7 +99,9 @@ const SearchResults = () => {
 
   // 0 = Available/in-stock, 1 = Out-of-stock pre-order, 2 = Sold out
   const getAvailabilityRank = useCallback((product) => {
-    if (!product?.is_product) return 0;
+    if (!product?.is_product) {
+      return product?.is_sold_out ? (product.allow_preorder ? 1 : 2) : 0;
+    }
     const sizes = product.sizes || [];
     const isOutOfStock = Array.isArray(sizes) && sizes.length > 0 &&
       sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
@@ -342,15 +350,18 @@ const ProductCard = ({ product, onAddToCart, onImageError, priority = false }) =
     ? `/product/${id}${variantId ? `?variant=${variantId}` : ''}`
     : `/bundle/${id}`;
     
-  const parsedPrice = parseFloat(price) || 0;
+  const sizes = product.sizes || [];
+  const isSoldOut = is_product
+    ? Array.isArray(sizes) && sizes.length > 0 && sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0)
+    : Boolean(product.is_sold_out);
+  const isPreorder = isSoldOut && allow_preorder;
+  const pricing = resolveDisplayPricing(product, { isSoldOut, isPreorder });
+
   const isUSD = currency === 'USD' || country !== 'Nigeria';
   const safeRate = (typeof exchangeRate === 'number' && exchangeRate >= 100) ? exchangeRate : 1529.26;
-  const displayPrice = isUSD ? (parsedPrice / safeRate) : parsedPrice;
+  const displayPrice = isUSD ? (pricing.price / safeRate) : pricing.price;
+  const displayOriginalPrice = isUSD ? (pricing.original_price / safeRate) : pricing.original_price;
   const displayCurrency = isUSD ? 'USD' : 'NGN';
-  
-  const sizes = product.sizes || [];
-  const isSoldOut = is_product && Array.isArray(sizes) && sizes.length > 0 && sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
-  const isPreorder = isSoldOut && allow_preorder;
 
   const optimizedImage = useMemo(() => getCardImageUrl(image, 550), [image]);
   const optimizedVideo = useMemo(() => {
@@ -452,6 +463,13 @@ const ProductCard = ({ product, onAddToCart, onImageError, priority = false }) =
           <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-all duration-300 pointer-events-none"></div>
           
           {/* Status Overlay */}
+          {pricing.is_on_sale && !isPreorder && !isSoldOut && (
+            <div className="absolute top-3 left-3 z-20">
+              <span className="bg-red-600 text-white text-xs px-3 py-1.5 rounded-full font-semibold shadow-md backdrop-blur-sm">
+                {pricing.discount_percentage}% OFF
+              </span>
+            </div>
+          )}
           {isPreorder ? (
             <div className="absolute inset-0 bg-white/60 backdrop-blur-[1px] flex items-center justify-center z-30">
               <span className="bg-blue-600 text-white px-3 py-1 text-xs font-bold uppercase tracking-widest">
@@ -481,14 +499,26 @@ const ProductCard = ({ product, onAddToCart, onImageError, priority = false }) =
           <h3 className="text-sm sm:text-base font-semibold text-Primarycolor mb-2 line-clamp-2 leading-tight group-hover:text-Primarycolor transition-colors duration-200">
             {displayName}
           </h3>
-          <p className="text-lg sm:text-xl font-semibold font-Manrope text-Accent">
-            {Number(displayPrice).toLocaleString(isUSD ? 'en-US' : 'en-NG', { 
-              style: 'currency', 
-              currency: displayCurrency,
-              minimumFractionDigits: 0,
-              maximumFractionDigits: isUSD ? 2 : 0
-            })}
-          </p>
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <p className="text-lg sm:text-xl font-semibold font-Manrope text-Accent">
+              {Number(displayPrice).toLocaleString(isUSD ? 'en-US' : 'en-NG', { 
+                style: 'currency', 
+                currency: displayCurrency,
+                minimumFractionDigits: 0,
+                maximumFractionDigits: isUSD ? 2 : 0
+              })}
+            </p>
+            {pricing.is_on_sale && (
+              <p className="text-xs sm:text-sm font-normal font-Manrope text-gray-400 line-through">
+                {Number(displayOriginalPrice).toLocaleString(isUSD ? 'en-US' : 'en-NG', { 
+                  style: 'currency', 
+                  currency: displayCurrency,
+                  minimumFractionDigits: 0,
+                  maximumFractionDigits: isUSD ? 2 : 0
+                })}
+              </p>
+            )}
+          </div>
         </div>
       </Link>
       <div className="p-3 sm:p-4 pt-1 mt-auto">

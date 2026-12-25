@@ -1,5 +1,6 @@
 // cartController.js
 import sql from '../db/index.js';
+import { getSalePricing, getEffectivePrice } from '../utils/salePricing.js';
 
 // Helper function to validate single product
 const validateSingleProduct = async (sql, variant_id, size_id, quantity) => {
@@ -133,6 +134,7 @@ const fetchCartItems = async (sql, cartId) => {
       ci.id,
       ci.quantity::INTEGER,
       ci.is_preorder,
+      p.base_price AS db_base_price,
       json_build_object(
         'id', ci.variant_id,
         'name', p.name,
@@ -159,6 +161,7 @@ const fetchCartItems = async (sql, cartId) => {
       ci.id,
       ci.quantity::INTEGER,
       ci.is_preorder,
+      b.bundle_price AS db_base_price,
       json_build_object(
         'id', ci.bundle_id,
         'name', b.name,
@@ -200,12 +203,33 @@ const fetchCartItems = async (sql, cartId) => {
     WHERE ci.cart_id = ${cartId} AND ci.bundle_id IS NOT NULL AND b.deleted_at IS NULL
   `;
   
-  return cartItems.map(row => ({
-    id: row.id,
-    quantity: row.quantity,
-    is_preorder: row.is_preorder,
-    item: row.item
-  }));
+  return cartItems.map(row => {
+    const item = row.item ? { ...row.item } : {};
+    if (row.db_base_price !== undefined && row.db_base_price !== null) {
+      if (!row.is_preorder) {
+        const isSoldOut = item.is_product
+          ? item.stock_quantity !== undefined &&
+            item.stock_quantity !== null &&
+            Number(item.stock_quantity) <= 0
+          : false;
+        const pricing = getSalePricing(row.db_base_price, { isSoldOut, isPreorder: false });
+        item.price = pricing.price;
+        item.original_price = pricing.original_price;
+        item.discount_percentage = pricing.discount_percentage;
+        item.is_on_sale = pricing.is_on_sale;
+      } else {
+        item.original_price = Number(row.db_base_price);
+        item.discount_percentage = 0;
+        item.is_on_sale = false;
+      }
+    }
+    return {
+      id: row.id,
+      quantity: row.quantity,
+      is_preorder: row.is_preorder,
+      item
+    };
+  });
 };
 
 // Helper function to identify brief products and validate minimum quantity
@@ -455,6 +479,10 @@ export const addToCart = async (req, res) => {
         
         console.log('Existing items for this variant and size:', existingItems);
         
+        const finalPrice = is_preorder
+          ? Number(base_price) * 0.5
+          : getEffectivePrice(base_price, { isSoldOut: false, isPreorder: false });
+
         if (existingItems && existingItems.length > 0) {
           // If there are multiple items, delete all but the first one and update its quantity
           if (existingItems.length > 1) {
@@ -467,7 +495,7 @@ export const addToCart = async (req, res) => {
             // Update the kept item with the new total quantity
             await sql`
               UPDATE cart_items 
-              SET quantity = ${totalQuantity} 
+              SET quantity = ${totalQuantity}, price = ${finalPrice}
               WHERE id = ${keepItem.id}
             `;
             
@@ -485,13 +513,12 @@ export const addToCart = async (req, res) => {
             // Just one existing item, update its quantity
             const newQuantity = existingItems[0].quantity + quantity;
             await sql`
-              UPDATE cart_items SET quantity = ${newQuantity} WHERE id = ${existingItems[0].id}
+              UPDATE cart_items SET quantity = ${newQuantity}, price = ${finalPrice} WHERE id = ${existingItems[0].id}
             `;
             console.log(`Updated existing item quantity: cart_item_id=${existingItems[0].id}, new_quantity=${newQuantity}`);
           }
         } else {
           // No existing items, add a new one
-          const finalPrice = is_preorder ? base_price * 0.5 : base_price;
           await sql`
             INSERT INTO cart_items (cart_id, variant_id, size_id, quantity, is_bundle, price, color_name, size_name, is_preorder)
             VALUES (${cart_id}, ${variant_id}, ${size_id}, ${quantity}, ${false}, ${finalPrice}, ${color_name}, ${size_name}, ${is_preorder})
@@ -532,6 +559,11 @@ export const addToCart = async (req, res) => {
         // Check for existing bundle with identical items
         const existingCartItemId = await findExistingBundle(sql, cart_id, bundle_id, sortedItems);
         
+        const baseBundlePrice = Number(bundle_price);
+        const finalPrice = is_preorder
+          ? baseBundlePrice * 0.5
+          : getEffectivePrice(baseBundlePrice, { isSoldOut: false, isPreorder: false });
+
         if (existingCartItemId) {
           // Increment quantity
           const [existingItem] = await sql`
@@ -540,14 +572,11 @@ export const addToCart = async (req, res) => {
           
           const newQuantity = existingItem.quantity + quantity;
           await sql`
-            UPDATE cart_items SET quantity = ${newQuantity} WHERE id = ${existingCartItemId}
+            UPDATE cart_items SET quantity = ${newQuantity}, price = ${finalPrice} WHERE id = ${existingCartItemId}
           `;
           console.log(`Incremented bundle quantity: cart_item_id=${existingCartItemId}, new_quantity=${newQuantity}`);
         } else {
           // Add new bundle
-          const baseBundlePrice = bundle_type === '5-in-1' ? bundle_price * 1.5 : bundle_price;
-          const finalPrice = is_preorder ? baseBundlePrice * 0.5 : baseBundlePrice;
-          
           const [insertCartItem] = await sql`
             INSERT INTO cart_items (cart_id, bundle_id, quantity, is_bundle, price, is_preorder)
             VALUES (${cart_id}, ${bundle_id}, ${quantity}, ${true}, ${finalPrice}, ${is_preorder})

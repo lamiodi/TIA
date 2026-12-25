@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import { Country } from 'country-state-city';
 import { sendAdminDeliveryFeeNotification } from '../utils/emailService.js';
 import { getInternationalShippingUSD } from '../utils/shippingRates.js';
+import { getEffectivePrice } from '../utils/salePricing.js';
 dotenv.config();
 
 // Sanity band for the NGN-per-USD rate the client used to convert the
@@ -460,6 +461,10 @@ export const createOrder = async (req, res) => {
               throw new Error(`Price mismatch for preorder variant ${item.variant_id}`);
             }
           } else {
+            const expectedBasePrice =
+              variant.base_price !== undefined && variant.base_price !== null
+                ? getEffectivePrice(variant.base_price, { isSoldOut: false, isPreorder: false })
+                : variant.base_price;
             const expectedPrice = convertBasePrice(expectedBasePrice, currency, exchange_rate);
 
             if (Math.abs(expectedPrice - item.price) > 0.01) {
@@ -503,6 +508,7 @@ export const createOrder = async (req, res) => {
 
           // Validate bundle items (from frontend payload)
           const bundleItemsDetails = [];
+          let isBundlePreorder = Boolean(item.is_preorder);
           if (item.bundle_items && Array.isArray(item.bundle_items)) {
             for (const bi of item.bundle_items) {
               const [variant] = await sql`
@@ -542,9 +548,13 @@ export const createOrder = async (req, res) => {
                 }
               }
 
-              if (variantSize.stock_quantity < item.quantity && !variant.allow_preorder && !item.is_preorder) {
-                console.error(`Validation failed: Insufficient stock for bundle item variant ${bi.variant_id}, requested: ${item.quantity}, available: ${variantSize.stock_quantity}`);
-                throw new Error(`Insufficient stock for bundle item variant ${bi.variant_id}`);
+              if (variantSize.stock_quantity < item.quantity) {
+                if (variant.allow_preorder) {
+                  isBundlePreorder = true;
+                } else if (!item.is_preorder) {
+                  console.error(`Validation failed: Insufficient stock for bundle item variant ${bi.variant_id}, requested: ${item.quantity}, available: ${variantSize.stock_quantity}`);
+                  throw new Error(`Insufficient stock for bundle item variant ${bi.variant_id}`);
+                }
               }
 
               bundleItemsDetails.push({
@@ -561,10 +571,25 @@ export const createOrder = async (req, res) => {
           }
 
           // Validate bundle price
-          const expectedPrice = convertBasePrice(bundle.bundle_price, currency, exchange_rate);
-          if (Math.abs(expectedPrice - item.price) > 0.01) {
-            console.error(`Validation failed: Price mismatch for bundle ${item.bundle_id}: expected ${expectedPrice} ${currency}, got ${item.price} ${currency}`);
-            throw new Error(`Price mismatch for bundle ${item.bundle_id}: expected ${expectedPrice} ${currency}, got ${item.price} ${currency}`);
+          if (isBundlePreorder) {
+            const fullPrice = bundle.bundle_price;
+            const depositPrice = bundle.bundle_price * 0.5;
+            const expectedFull = convertBasePrice(fullPrice, currency, exchange_rate);
+            const expectedDeposit = convertBasePrice(depositPrice, currency, exchange_rate);
+            if (Math.abs(expectedFull - item.price) > 0.01 && Math.abs(expectedDeposit - item.price) > 0.01) {
+              console.error(`Validation failed: Price mismatch for preorder bundle ${item.bundle_id}: expected ${expectedFull} or ${expectedDeposit} ${currency}, got ${item.price} ${currency}`);
+              throw new Error(`Price mismatch for preorder bundle ${item.bundle_id}`);
+            }
+          } else {
+            const expectedBundleBase =
+              bundle.bundle_price !== undefined && bundle.bundle_price !== null
+                ? getEffectivePrice(bundle.bundle_price, { isSoldOut: false, isPreorder: false })
+                : bundle.bundle_price;
+            const expectedPrice = convertBasePrice(expectedBundleBase, currency, exchange_rate);
+            if (Math.abs(expectedPrice - item.price) > 0.01) {
+              console.error(`Validation failed: Price mismatch for bundle ${item.bundle_id}: expected ${expectedPrice} ${currency}, got ${item.price} ${currency}`);
+              throw new Error(`Price mismatch for bundle ${item.bundle_id}: expected ${expectedPrice} ${currency}, got ${item.price} ${currency}`);
+            }
           }
 
           calculatedSubtotal += item.price * item.quantity;
@@ -575,7 +600,7 @@ export const createOrder = async (req, res) => {
             product_name: bundle.name,
             image_url: bundle.image_url,
             bundle_details: JSON.stringify(bundleItemsDetails),
-            is_preorder: item.is_preorder || false
+            is_preorder: isBundlePreorder
           });
         }
       }

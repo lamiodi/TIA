@@ -8,6 +8,7 @@ import imgWhite from '../assets/im/IMG_6222.PNG';
 import imgBlack from '../assets/im/IMG_6254.PNG';
 import imgGrey from '../assets/im/IMG_6255.PNG';
 import { getThumbnailUrl, getCardImageUrl } from '../utils/imageUtils';
+import { getSalePricing } from '../utils/salePricing';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
 
@@ -19,8 +20,10 @@ const DEFAULT_SUGGESTIONS = [
     size_id: 4,
     name: 'TIA Signature Boxers (Obsidian Black)',
     category: 'BRIEFS',
-    price: 75000,
-    originalPrice: 85000,
+    ...(() => {
+      const p = getSalePricing(75000);
+      return { price: p.price, originalPrice: p.is_on_sale ? p.original_price : null };
+    })(),
     image: imgBlack,
     rating: 4.9,
     reviewsCount: 128,
@@ -33,8 +36,10 @@ const DEFAULT_SUGGESTIONS = [
     size_id: 4,
     name: 'TIA Luxe Lounge Set (Minimalist Grey)',
     category: 'LOUNGE SETS',
-    price: 103850,
-    originalPrice: 120000,
+    ...(() => {
+      const p = getSalePricing(103850);
+      return { price: p.price, originalPrice: p.is_on_sale ? p.original_price : null };
+    })(),
     image: imgGrey,
     rating: 5.0,
     reviewsCount: 94,
@@ -47,8 +52,10 @@ const DEFAULT_SUGGESTIONS = [
     size_id: 4,
     name: 'TIA Pure Cotton Briefs (Classic White)',
     category: 'BRIEFS',
-    price: 75000,
-    originalPrice: 85000,
+    ...(() => {
+      const p = getSalePricing(75000);
+      return { price: p.price, originalPrice: p.is_on_sale ? p.original_price : null };
+    })(),
     image: imgWhite,
     rating: 4.8,
     reviewsCount: 76,
@@ -141,7 +148,19 @@ export const SmartProductSuggestions = ({
         const res = await axios.get(`${API_BASE_URL}/api/shopall`);
         if (res.data && Array.isArray(res.data) && res.data.length > 0) {
           const formatted = res.data
-            .filter(p => p.id && /^\d+$/.test(String(p.id)))
+            .filter(p => {
+              if (!p.id || !/^\d+$/.test(String(p.id))) return false;
+              if (p.is_sold_out) return false;
+              if (
+                p.is_product &&
+                Array.isArray(p.sizes) &&
+                p.sizes.length > 0 &&
+                p.sizes.every(s => (Number(s.stock_quantity) || 0) <= 0)
+              ) {
+                return false;
+              }
+              return true;
+            })
             .map(p => ({
               id: p.id,
               variant_id: p.variantId || null,
@@ -149,11 +168,11 @@ export const SmartProductSuggestions = ({
               name: p.name,
               category: p.category,
               price: Number(p.price) || 0,
-              originalPrice: Math.round((Number(p.price) || 0) * 1.15),
+              originalPrice: p.is_on_sale ? Number(p.original_price) : null,
               image: p.image || imgBlack,
               rating: 4.9,
               reviewsCount: 88,
-              badge: p.is_new_release ? 'New' : 'Popular',
+              badge: p.is_on_sale ? `${p.discount_percentage}% OFF` : (p.is_new_release ? 'New' : 'Popular'),
               description: `${p.category || 'Luxury essential'} crafted for timeless style and comfort.`
             }));
           if (isMounted && formatted.length > 0) {

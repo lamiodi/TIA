@@ -31,6 +31,7 @@ import SmartProductSuggestions from "../components/SmartProductSuggestions"
 import { toastSuccess, toastError } from "../utils/toastConfig"
 import ProductSchema from "../components/ProductSchema"
 import { getDetailImageUrl, optimizeCloudinaryVideoUrl } from "../utils/imageUtils"
+import { SALE_ACTIVE, SALE_DISCOUNT_PERCENT, applySaleDiscount } from "../utils/salePricing"
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "https://tia-backend-r331.onrender.com"
 
 const ProductVideoPlayer = ({ videoUrl, name, isAllSoldOut }) => {
@@ -386,7 +387,9 @@ const ProductDetails = () => {
           const bundleDataCache = {
             [res.data.data.bundle_type]: {
               id: res.data.data.id,
-              price: res.data.data.price,
+              price: Number(res.data.data.price) || 0,
+              original_price: Number(res.data.data.original_price ?? res.data.data.price) || 0,
+              is_sold_out: Boolean(res.data.data.is_sold_out),
               images: Array.isArray(res.data.data.images) ? res.data.data.images : []
             }
           }
@@ -398,7 +401,9 @@ const ProductDetails = () => {
             if (siblingRes.data && siblingRes.data.id) {
               bundleDataCache[siblingType] = {
                 id: siblingRes.data.id,
-                price: siblingRes.data.price,
+                price: Number(siblingRes.data.price) || 0,
+                original_price: Number(siblingRes.data.original_price ?? siblingRes.data.price) || 0,
+                is_sold_out: Boolean(siblingRes.data.is_sold_out),
                 images: Array.isArray(siblingRes.data.images) ? siblingRes.data.images : []
               }
             }
@@ -502,7 +507,9 @@ const ProductDetails = () => {
             ...prev,
             [newBundleType]: {
               id: siblingRes.data.id,
-              price: siblingRes.data.price,
+              price: Number(siblingRes.data.price) || 0,
+              original_price: Number(siblingRes.data.original_price ?? siblingRes.data.price) || 0,
+              is_sold_out: Boolean(siblingRes.data.is_sold_out),
               images: Array.isArray(siblingRes.data.images) ? siblingRes.data.images : []
             }
           }))
@@ -609,7 +616,7 @@ const ProductDetails = () => {
             size_id: selectedSizeObj.size_id,
             quantity,
             is_preorder: isPreorderActive, // Pass preorder flag
-            price: isPreorderActive ? depositPrice : undefined // Pass deposit price if preorder
+            price: effectiveUnitPrice
           })
           toastSuccess(isPreorderActive ? "Pre-order added to cart" : "Product added to cart")
           window.dispatchEvent(new Event("cartUpdated"))
@@ -621,7 +628,7 @@ const ProductDetails = () => {
             variant_id: selectedVariant.variant_id,
             size_id: selectedSizeObj.size_id,
             quantity,
-            price: isPreorderActive ? depositPrice : productPrice, // Use deposit price if preorder
+            price: effectiveUnitPrice,
             is_preorder: isPreorderActive, // Pass preorder flag
             item: {
               id: selectedVariant.variant_id,
@@ -629,8 +636,10 @@ const ProductDetails = () => {
               image: productImage,
               color: selectedColor,
               size: selectedSize,
-              price: isPreorderActive ? depositPrice : productPrice,
-              original_price: productPrice, // Store original price
+              price: effectiveUnitPrice,
+              original_price: originalBasePrice,
+              is_on_sale: isSaleEligible,
+              discount_percentage: isSaleEligible ? SALE_DISCOUNT_PERCENT : 0,
               stock_quantity: selectedSizeObj.stock_quantity,
               is_product: true,
               is_preorder: isPreorderActive,
@@ -707,7 +716,7 @@ const ProductDetails = () => {
             product_type: "bundle",
             bundle_id: effectiveBundleId,
             quantity,
-            price: bundlePrice,
+            price: effectiveUnitPrice,
             is_preorder: isPreorderActive,
             items: selectedItems.map((item) => ({
               variant_id: item.variantId,
@@ -717,7 +726,10 @@ const ProductDetails = () => {
               id: effectiveBundleId,
               name: bundleName,
               image: bundleImage,
-              price: bundlePrice,
+              price: effectiveUnitPrice,
+              original_price: originalBasePrice,
+              is_on_sale: isSaleEligible,
+              discount_percentage: isSaleEligible ? SALE_DISCOUNT_PERCENT : 0,
               is_product: false,
               items: selectedItems.map((item) => ({
                 variant_id: item.variantId,
@@ -754,22 +766,30 @@ const ProductDetails = () => {
     }
   }
 
-  const getBundlePrice = () => {
+  const getBundleOriginalPrice = () => {
     if (!productData || productData.type !== "bundle") return 0
-    // Use cached sibling bundle price if available
-    if (allBundleData[bundleType]?.price) {
+    // Use cached sibling bundle original price if available
+    if (allBundleData[bundleType]?.original_price != null) {
+      return Number.parseFloat(allBundleData[bundleType].original_price) || 0
+    }
+    if (allBundleData[bundleType]?.price != null) {
       return Number.parseFloat(allBundleData[bundleType].price) || 0
     }
-    const basePrice = Number.parseFloat(productData.data.price) || 0
+    const basePrice = Number.parseFloat(productData.data.original_price ?? productData.data.price) || 0
     const loadedType = productData.data.bundle_type || "3-in-1"
-    // If the selected type matches the loaded bundle's type, return the actual price
     if (bundleType === loadedType) {
       return basePrice
     }
-    // Fallback to standard bundle pricing
     if (bundleType === "5-in-1") return 98000
     if (bundleType === "3-in-1") return 59999
     return basePrice
+  }
+
+  const getBundlePrice = () => {
+    if (!productData || productData.type !== "bundle") return 0
+    const orig = getBundleOriginalPrice()
+    const cachedSoldOut = Boolean(allBundleData[bundleType]?.is_sold_out ?? productData.data.is_sold_out)
+    return SALE_ACTIVE && !cachedSoldOut && orig > 0 ? applySaleDiscount(orig) : orig
   }
   if (loading || contextLoading || authLoading) {
     return (
@@ -886,8 +906,9 @@ const ProductDetails = () => {
     ? (selectedVariant?.video_url || data?.video_url || null)
     : null
   const name = data?.name || "Unnamed Product"
-  const rawPrice = isProduct ? data?.price : getBundlePrice()
-  const parsedPrice = Number.parseFloat(rawPrice) || 0
+  const originalBasePrice = isProduct
+    ? (Number.parseFloat(data?.original_price ?? data?.price) || 0)
+    : getBundleOriginalPrice()
 
   // Preorder Logic
   const isPreorderEnabled = data?.allow_preorder || false;
@@ -896,6 +917,22 @@ const ProductDetails = () => {
   const isProductSoldOut = isProduct && Array.isArray(selectedVariant?.sizes)
     ? selectedVariant.sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0)
     : false;
+
+  const allBundleVariants = !isProduct && Array.isArray(data?.items?.[0]?.all_variants)
+    ? data.items[0].all_variants
+    : []
+  const isBundleCompletelySoldOut = !isProduct && (
+    Boolean(allBundleData[bundleType]?.is_sold_out ?? data?.is_sold_out) ||
+    (
+      allBundleVariants.length > 0 &&
+      allBundleVariants.every(
+        (v) =>
+          Array.isArray(v.sizes) &&
+          v.sizes.length > 0 &&
+          v.sizes.every((s) => (Number(s.stock_quantity) || 0) <= 0)
+      )
+    )
+  )
 
   // Helper to check bundle stock status
   const getBundleStockStatus = () => {
@@ -948,7 +985,7 @@ const ProductDetails = () => {
 
   const bundleStatus = !isProduct ? getBundleStockStatus() : { isSoldOut: false, isPreorder: false };
 
-  const isAllSoldOut = isProduct ? isProductSoldOut : bundleStatus.isSoldOut;
+  const isAllSoldOut = isProduct ? isProductSoldOut : (isBundleCompletelySoldOut || bundleStatus.isSoldOut);
 
   // Determine if the CURRENT selection is a preorder
   // Get current size object
@@ -964,10 +1001,22 @@ const ProductDetails = () => {
     ? (isPreorderEnabled && (isAllSoldOut || isSelectedSizeOutOfStock))
     : bundleStatus.isPreorder;
 
-  const depositPrice = isPreorderActive ? parsedPrice * 0.5 : parsedPrice;
+  const isSaleEligible =
+    SALE_ACTIVE &&
+    !isAllSoldOut &&
+    !isPreorderActive &&
+    !(isProduct && isSelectedSizeOutOfStock) &&
+    originalBasePrice > 0;
+  const effectiveUnitPrice = isPreorderActive
+    ? originalBasePrice * 0.5
+    : isSaleEligible
+      ? applySaleDiscount(originalBasePrice)
+      : originalBasePrice;
+  const depositPrice = effectiveUnitPrice;
   const isUSD = currency === "USD" || country !== "Nigeria";
   const safeRate = (typeof exchangeRate === 'number' && exchangeRate >= 100) ? exchangeRate : 1529.26;
-  const displayPrice = isUSD ? (depositPrice / safeRate) : depositPrice;
+  const displayPrice = isUSD ? (effectiveUnitPrice / safeRate) : effectiveUnitPrice;
+  const displayOriginalPrice = isUSD ? (originalBasePrice / safeRate) : originalBasePrice;
   const displayCurrency = isUSD ? "USD" : "NGN";
   const description = data?.description || "No description available"
   const colorOptions = isProduct
@@ -1157,6 +1206,21 @@ const ProductDetails = () => {
                         maximumFractionDigits: isUSD ? 2 : 0,
                       })}
                     </p>
+                    {isSaleEligible && (
+                      <>
+                        <p className="text-base text-gray-400 line-through font-normal font-Manrope">
+                          {Number.parseFloat(displayOriginalPrice).toLocaleString(isUSD ? "en-US" : "en-NG", {
+                            style: "currency",
+                            currency: displayCurrency,
+                            minimumFractionDigits: 0,
+                            maximumFractionDigits: isUSD ? 2 : 0,
+                          })}
+                        </p>
+                        <span className="bg-red-600 text-white text-xs font-bold px-2.5 py-0.5 rounded-full font-Manrope uppercase tracking-wider">
+                          {SALE_DISCOUNT_PERCENT}% OFF
+                        </span>
+                      </>
+                    )}
                     <div className="flex items-center gap-2 flex-nowrap min-w-0">
                       <span className={`text-sm px-2 py-1 rounded-full font-Jost whitespace-nowrap ${isPreorderActive
                           ? "text-blue-600 bg-blue-50"
@@ -1473,7 +1537,7 @@ const ProductDetails = () => {
           <SmartProductSuggestions 
             type="frequently-bought-together" 
             currentProductId={id} 
-            currentProductPrice={parsedPrice} 
+            currentProductPrice={effectiveUnitPrice} 
             currentProductName={name} 
             currentProductImage={images?.[0] || data?.images?.[0] || ''}
             currentVariant={selectedVariant}

@@ -168,7 +168,10 @@ const CartDrawer = () => {
                   const productName = itemData.name || cartItem.name || (isBundle ? 'Exclusive Bundle' : 'Luxury Product');
                   const image = itemData.image || cartItem.image || (itemData.images && itemData.images[0]) || 'https://via.placeholder.com/150';
                   const unitPrice = Number(cartItem.price) || Number(itemData.price) || 0;
+                  const originalUnitPrice = Number(itemData.original_price) || 0;
+                  const isOnSale = Boolean(itemData.is_on_sale) && originalUnitPrice > unitPrice;
                   const itemTotal = unitPrice * cartItem.quantity;
+                  const originalLineTotal = originalUnitPrice * cartItem.quantity;
                   const isUpdating = isUpdatingItem === cartItem.id;
 
                   return (
@@ -265,9 +268,21 @@ const CartDrawer = () => {
 
                           {/* Price */}
                           <div className="text-right">
-                            <span className="text-xs font-bold text-stone-900 font-mono">
-                              {formatPrice(itemTotal)}
-                            </span>
+                            <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                              {isOnSale && (
+                                <span className="text-[10px] font-mono line-through text-stone-400">
+                                  {formatPrice(originalLineTotal)}
+                                </span>
+                              )}
+                              <span className="text-xs font-bold text-stone-900 font-mono">
+                                {formatPrice(itemTotal)}
+                              </span>
+                            </div>
+                            {isOnSale && (
+                              <span className="inline-block mt-0.5 text-[9px] font-bold font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-red-600 text-white">
+                                {itemData.discount_percentage || 20}% OFF
+                              </span>
+                            )}
                             {cartItem.quantity > 1 && (
                               <span className="block text-[10px] text-stone-500 font-mono">
                                 ({formatPrice(unitPrice)} each)

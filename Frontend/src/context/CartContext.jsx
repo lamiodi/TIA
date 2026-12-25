@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import axios from 'axios';
 import { useAuth } from './AuthContext';
 import { CurrencyContext } from '../pages/CurrencyContext';
+import { reconcileGuestCartSalePricing } from '../utils/salePricing';
 
 const API_BASE_URL = import.meta.env.PROD
   ? 'https://tia-backend-r331.onrender.com/api'
@@ -126,7 +127,15 @@ export const CartProvider = ({ children }) => {
     try {
       const guestCartStr = localStorage.getItem('guestCart');
       if (guestCartStr) {
-        const parsed = JSON.parse(guestCartStr);
+        const rawParsed = JSON.parse(guestCartStr);
+        const { cart: parsed, changed } = reconcileGuestCartSalePricing(rawParsed, country);
+        if (changed) {
+          try {
+            localStorage.setItem('guestCart', JSON.stringify(parsed));
+          } catch (e) {
+            console.error('Error persisting reconciled guest cart:', e);
+          }
+        }
         const validation = validateBriefQuantity(parsed.items || []);
         let warning = null;
         if (validation.hasInsufficientBriefs) {
@@ -145,7 +154,7 @@ export const CartProvider = ({ children }) => {
     } finally {
       setIsCartLoading(false);
     }
-  }, [validateBriefQuantity]);
+  }, [validateBriefQuantity, country]);
 
   // Save guest cart
   const saveGuestCart = useCallback((updatedCart) => {

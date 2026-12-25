@@ -23,7 +23,9 @@ const ProductSchema = ({ productData, selectedVariant, selectedSize, isProduct, 
     : data?.bundle_id?.toString() || "";
   
   // Determine availability
-  const availability = "https://schema.org/InStock"; // Assuming in stock based on UI
+  const availability = data?.is_sold_out
+    ? "https://schema.org/OutOfStock"
+    : "https://schema.org/InStock";
 
   // Get product URL
   const productUrl = currentUrl || `https://www.thetiabrand.org/product/${data?.product_id || data?.bundle_id || ""}`;

@@ -1,5 +1,6 @@
 // controllers/shop/searchController.js
 import sql from '../../db/index.js';
+import { getSalePricing, isSizesOutOfStock } from '../../utils/salePricing.js';
 
 export const searchProducts = async (req, res) => {
   try {
@@ -113,6 +114,12 @@ export const searchProducts = async (req, res) => {
         ARRAY_AGG(DISTINCT b.bundle_type) AS bundle_types,
         p.category,
         (
+          SELECT COALESCE(SUM(vs.stock_quantity), 0)
+          FROM product_variants pv_s
+          JOIN variant_sizes vs ON vs.variant_id = pv_s.id
+          WHERE pv_s.product_id = p.id AND pv_s.is_active = TRUE
+        ) AS total_stock,
+        (
           SELECT bi.image_url
           FROM bundle_images bi
           WHERE bi.bundle_id = MIN(b.id)
@@ -176,42 +183,67 @@ export const searchProducts = async (req, res) => {
     const bundleRes = await bundleQuery;
     
     // Format products
-    const products = productRes.map(row => ({
-      id: row.product_id,
-      name: row.variant_name,
-      productName: row.product_name,
-      price: row.price,
-      image: row.primary_image || 'https://via.placeholder.com/300x300?text=No+Image',
-      video_url: row.video_url || null,
-      color: row.color_name,
-      variantId: row.variant_id,
-      is_product: true,
-      created_at: row.created_at,
-      category: row.category,
-      sizes: row.sizes,
-      allow_preorder: row.allow_preorder
-    }));
+    const products = productRes.map(row => {
+      const isOutOfStock = isSizesOutOfStock(row.sizes);
+      const isPreorder = isOutOfStock && Boolean(row.allow_preorder);
+      const isSoldOut = isOutOfStock && !isPreorder;
+      const pricing = getSalePricing(row.price, { isSoldOut: isOutOfStock, isPreorder });
+
+      return {
+        id: row.product_id,
+        name: row.variant_name,
+        productName: row.product_name,
+        price: pricing.price,
+        original_price: pricing.original_price,
+        discount_percentage: pricing.discount_percentage,
+        is_on_sale: pricing.is_on_sale,
+        is_sold_out: isSoldOut,
+        image: row.primary_image || 'https://via.placeholder.com/300x300?text=No+Image',
+        video_url: row.video_url || null,
+        color: row.color_name,
+        variantId: row.variant_id,
+        is_product: true,
+        created_at: row.created_at,
+        category: row.category,
+        sizes: row.sizes,
+        allow_preorder: row.allow_preorder
+      };
+    });
     
     // Format bundles
-    const bundles = bundleRes.map(row => ({
-      id: row.id,
-      name: row.name,
-      price: row.price,
-      image: row.image || 'https://via.placeholder.com/300x300?text=No+Image',
-      video_url: row.video_url || null,
-      is_product: false,
-      bundle_types: row.bundle_types,
-      created_at: row.created_at,
-      category: row.category,
-      allow_preorder: row.allow_preorder
-    }));
+    const bundles = bundleRes.map(row => {
+      const hasStockInfo = row.total_stock !== undefined && row.total_stock !== null;
+      const isOutOfStock = hasStockInfo ? Number(row.total_stock) <= 0 : false;
+      const isPreorder = isOutOfStock && Boolean(row.allow_preorder);
+      const isSoldOut = isOutOfStock && !isPreorder;
+      const pricing = getSalePricing(row.price, { isSoldOut: isOutOfStock, isPreorder });
+
+      return {
+        id: row.id,
+        name: row.name,
+        price: pricing.price,
+        original_price: pricing.original_price,
+        discount_percentage: pricing.discount_percentage,
+        is_on_sale: pricing.is_on_sale,
+        is_sold_out: isSoldOut,
+        total_stock: hasStockInfo ? Number(row.total_stock) : null,
+        image: row.image || 'https://via.placeholder.com/300x300?text=No+Image',
+        video_url: row.video_url || null,
+        is_product: false,
+        bundle_types: row.bundle_types,
+        created_at: row.created_at,
+        category: row.category,
+        allow_preorder: row.allow_preorder
+      };
+    });
     
     // 0 = Available/in-stock, 1 = Out-of-stock pre-order, 2 = Sold out
     const getAvailabilityRank = (item) => {
-      if (!item?.is_product) return 0;
+      if (!item?.is_product) {
+        return item?.is_sold_out ? (item.allow_preorder ? 1 : 2) : 0;
+      }
       const sizes = item.sizes;
-      const isOutOfStock = Array.isArray(sizes) && sizes.length > 0 &&
-        sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
+      const isOutOfStock = isSizesOutOfStock(sizes);
       if (!isOutOfStock) return 0;
       return item.allow_preorder ? 1 : 2;
     };

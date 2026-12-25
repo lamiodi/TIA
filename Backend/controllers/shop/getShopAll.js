@@ -1,5 +1,6 @@
 
 import sql from '../../db/index.js';
+import { getSalePricing, isSizesOutOfStock } from '../../utils/salePricing.js';
 
 export const getShopAll = async (req, res) => {
   try {
@@ -54,6 +55,12 @@ export const getShopAll = async (req, res) => {
         p.is_new_release,
         CASE WHEN p.is_new_release = TRUE THEN TRUE ELSE p.allow_preorder END AS allow_preorder,
         ARRAY_AGG(b.bundle_type) AS bundle_types,
+        (
+          SELECT COALESCE(SUM(vs.stock_quantity), 0)
+          FROM product_variants pv_s
+          JOIN variant_sizes vs ON vs.variant_id = pv_s.id
+          WHERE pv_s.product_id = p.id AND pv_s.is_active = TRUE
+        ) AS total_stock,
         (
           SELECT bi.image_url
           FROM bundle_images bi
@@ -121,48 +128,73 @@ export const getShopAll = async (req, res) => {
     const [products, bundles] = await Promise.all([productQuery, bundleQuery]);
 
     // Format Products
-    const formattedProducts = products.map(row => ({
-      id: row.product_id,
-      name: row.variant_name,
-      price: row.price,
-      image: row.primary_image || 'https://via.placeholder.com/300x300?text=No+Image',
-      video_url: row.video_url || null,
-      color: row.color_name,
-      variantId: row.variant_id,
-      category: row.category,
-      gender: row.gender,
-      is_product: true,
-      sizes: row.sizes,
-      created_at: row.created_at,
-      is_new_release: row.is_new_release,
-      allow_preorder: row.allow_preorder
-    }));
+    const formattedProducts = products.map(row => {
+      const isOutOfStock = isSizesOutOfStock(row.sizes);
+      const isPreorder = isOutOfStock && Boolean(row.allow_preorder);
+      const isSoldOut = isOutOfStock && !isPreorder;
+      const pricing = getSalePricing(row.price, { isSoldOut: isOutOfStock, isPreorder });
+
+      return {
+        id: row.product_id,
+        name: row.variant_name,
+        price: pricing.price,
+        original_price: pricing.original_price,
+        discount_percentage: pricing.discount_percentage,
+        is_on_sale: pricing.is_on_sale,
+        is_sold_out: isSoldOut,
+        image: row.primary_image || 'https://via.placeholder.com/300x300?text=No+Image',
+        video_url: row.video_url || null,
+        color: row.color_name,
+        variantId: row.variant_id,
+        category: row.category,
+        gender: row.gender,
+        is_product: true,
+        sizes: row.sizes,
+        created_at: row.created_at,
+        is_new_release: row.is_new_release,
+        allow_preorder: row.allow_preorder
+      };
+    });
 
     // Format Bundles
-    const formattedBundles = bundles.map(row => ({
-      id: row.id,
-      name: row.name,
-      price: row.price,
-      image: row.image || 'https://via.placeholder.com/300x300?text=No+Image',
-      video_url: row.video_url || null,
-      is_product: false,
-      bundle_types: row.bundle_types,
-      category: row.category,
-      gender: row.gender,
-      created_at: row.created_at,
-      is_new_release: row.is_new_release,
-      allow_preorder: row.allow_preorder
-    }));
+    const formattedBundles = bundles.map(row => {
+      const hasStockInfo = row.total_stock !== undefined && row.total_stock !== null;
+      const isOutOfStock = hasStockInfo ? Number(row.total_stock) <= 0 : false;
+      const isPreorder = isOutOfStock && Boolean(row.allow_preorder);
+      const isSoldOut = isOutOfStock && !isPreorder;
+      const pricing = getSalePricing(row.price, { isSoldOut: isOutOfStock, isPreorder });
+
+      return {
+        id: row.id,
+        name: row.name,
+        price: pricing.price,
+        original_price: pricing.original_price,
+        discount_percentage: pricing.discount_percentage,
+        is_on_sale: pricing.is_on_sale,
+        is_sold_out: isSoldOut,
+        total_stock: hasStockInfo ? Number(row.total_stock) : null,
+        image: row.image || 'https://via.placeholder.com/300x300?text=No+Image',
+        video_url: row.video_url || null,
+        is_product: false,
+        bundle_types: row.bundle_types,
+        category: row.category,
+        gender: row.gender,
+        created_at: row.created_at,
+        is_new_release: row.is_new_release,
+        allow_preorder: row.allow_preorder
+      };
+    });
 
     // Combine
     const allItems = [...formattedProducts, ...formattedBundles];
 
     // 0 = Available/in-stock, 1 = Out-of-stock pre-order, 2 = Sold out
     const getAvailabilityRank = (item) => {
-      if (!item?.is_product) return 0;
+      if (!item?.is_product) {
+        return item?.is_sold_out ? (item.allow_preorder ? 1 : 2) : 0;
+      }
       const sizes = item.sizes;
-      const isOutOfStock = Array.isArray(sizes) && sizes.length > 0 &&
-        sizes.every(sz => (Number(sz.stock_quantity) || 0) <= 0);
+      const isOutOfStock = isSizesOutOfStock(sizes);
       if (!isOutOfStock) return 0;
       return item.allow_preorder ? 1 : 2;
     };

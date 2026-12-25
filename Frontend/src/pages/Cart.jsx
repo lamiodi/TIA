@@ -7,6 +7,7 @@ import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { CurrencyContext } from './CurrencyContext';
 import { getThumbnailUrl } from '../utils/imageUtils';
+import { reconcileGuestCartSalePricing } from '../utils/salePricing';
 
 const API_BASE_URL = import.meta.env.PROD
   ? 'https://tia-backend-r331.onrender.com/api'
@@ -162,7 +163,7 @@ const Cart = () => {
     
     // Additional check: if it's a single product with a price around typical brief pricing
     if (item.item.is_product && !isBrief) {
-      const price = item.item.price || 0;
+      const price = item.item.original_price || item.item.price || 0;
       // If price is in the typical brief range (₦15,000 - ₦25,000), consider it a brief
       if (price >= 15000 && price <= 25000) {
         return true;
@@ -204,7 +205,15 @@ const Cart = () => {
     try {
       const guestCart = localStorage.getItem('guestCart');
       if (guestCart) {
-        const parsedCart = JSON.parse(guestCart);
+        const rawParsedCart = JSON.parse(guestCart);
+        const { cart: parsedCart, changed } = reconcileGuestCartSalePricing(rawParsedCart, country);
+        if (changed) {
+          try {
+            localStorage.setItem('guestCart', JSON.stringify(parsedCart));
+          } catch (e) {
+            console.error('Error persisting reconciled guest cart:', e);
+          }
+        }
         console.log('Guest cart loaded from localStorage:', parsedCart.items?.length || 0, 'items');
         
         // Validate brief minimum quantity for guest cart
@@ -230,7 +239,7 @@ const Cart = () => {
     }
     console.log('Cart loading completed - guest mode');
     setIsCartLoading(false);
-  }, [validateGuestBriefQuantity])
+  }, [validateGuestBriefQuantity, country])
   
   // Save guest cart to localStorage
   const saveGuestCart = useCallback((updatedCart) => {
@@ -770,8 +779,17 @@ const Cart = () => {
         const bundleItems = item.item.is_product ? [] : item.item.items || [];
         console.log(`Cart: Rendering cart_item_id ${item.id}, bundle items:`, JSON.stringify(bundleItems, null, 2));
         const basePrice = Number(item.item.price) || 0;
+        const originalUnitPrice = Number(item.item.original_price) || 0;
+        const isOnSale = Boolean(item.item.is_on_sale) && originalUnitPrice > basePrice;
         const displayPrice = isUSD ? basePrice / safeRate : basePrice;
+        const displayOriginalUnitPrice = isUSD ? originalUnitPrice / safeRate : originalUnitPrice;
         const formattedPrice = displayPrice.toLocaleString(isUSD ? 'en-US' : 'en-NG', {
+          style: 'currency',
+          currency: isUSD ? 'USD' : 'NGN',
+          minimumFractionDigits: 0,
+          maximumFractionDigits: isUSD ? 2 : 0,
+        });
+        const formattedOriginalPrice = displayOriginalUnitPrice.toLocaleString(isUSD ? 'en-US' : 'en-NG', {
           style: 'currency',
           currency: isUSD ? 'USD' : 'NGN',
           minimumFractionDigits: 0,
@@ -940,7 +958,17 @@ const Cart = () => {
                   {/* Price Section */}
                   <div className="flex-shrink-0 text-right">
                     <div className="space-y-1">
-                      <p className="text-sm text-gray-500 font-Jost">{formattedPrice} each</p>
+                      <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                        <p className="text-sm text-gray-500 font-Jost">{formattedPrice} each</p>
+                        {isOnSale && (
+                          <>
+                            <p className="text-xs text-gray-400 line-through font-Jost">{formattedOriginalPrice}</p>
+                            <span className="bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full uppercase">
+                              {item.item.discount_percentage || 20}% OFF
+                            </span>
+                          </>
+                        )}
+                      </div>
                       <p className="text-lg md:text-xl font-bold text-gray-900 font-Jost">{formattedTotalPrice}</p>
                       {isPreorder && (
                         <p className="text-xs text-blue-600 font-Jost font-medium">50% Deposit Paid</p>
