@@ -23,6 +23,7 @@ import {
 } from '../utils/shippingRates';
 import { UK_TRANSFER_METHOD, useNgnPerGbp, toGbp, formatGbp, addQuoteToNote } from '../utils/ukBankTransfer';
 import { reconcileGuestCartSalePricing } from '../utils/salePricing';
+import { loadSaleSettings } from '../context/SaleSettingsContext';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
 const WHATSAPP_NUMBER = '2348104117122';
@@ -1317,7 +1318,9 @@ const CheckoutPage = () => {
   const fetchCartAndAddresses = useCallback(async () => {
     // Check if user is authenticated
     if (!isAuthenticated() && !createdUserId) {
-      // Load guest cart from localStorage
+      // Load guest cart from localStorage. The reconcile below prices the bag from the
+      // current sale state, so ask the backend first: this is the price the order is validated against.
+      await loadSaleSettings({ force: true });
       const guestCartData = localStorage.getItem('guestCart');
       if (guestCartData) {
         try {

@@ -28,9 +28,11 @@ import adminRoutes from "./routes/adminRoutes.js";
 import newsletterRoutes from "./routes/newsletterRoutes.js";
 import emailRoutes from "./routes/email.js";
 import giftCardRoutes from "./routes/giftCardRoutes.js";
+import settingsRoutes from "./routes/settings.js";
 
 import { cleanupOldOrders } from "./utils/cleanupOrders.js";
 import { startMonthlyRecords } from "./utils/monthlyRecord.js";
+import { startSaleSettings } from "./utils/saleSettings.js";
 
 dotenv.config();
 EventEmitter.defaultMaxListeners = 40;
@@ -113,6 +115,7 @@ app.use("/api/reviews", reviewRouter);
 app.use("/api/admin", adminRoutes);
 app.use("/api/newsletter", newsletterRoutes);
 app.use("/api/email", emailRoutes);
+app.use("/api/settings", settingsRoutes);
 
 // ==== Health Checks ====
 app.get("/", (req, res) => res.send("TIA Backend is running 🚀"));
@@ -132,8 +135,12 @@ app.use((err, req, res, next) => {
 
 // ==== Start Server ====
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${PORT}`);
-  ensurePerformanceIndexes();
-  startMonthlyRecords();
+// The sale setting decides every storefront price, so load it before serving
+// instead of answering the first requests with default prices.
+startSaleSettings().then(() => {
+  app.listen(PORT, () => {
+    console.log(`🚀 Server running on http://localhost:${PORT}`);
+    ensurePerformanceIndexes();
+    startMonthlyRecords();
+  });
 });

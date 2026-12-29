@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { CurrencyContext } from './CurrencyContext';
 import { getThumbnailUrl } from '../utils/imageUtils';
 import { reconcileGuestCartSalePricing } from '../utils/salePricing';
+import { loadSaleSettings } from '../context/SaleSettingsContext';
 
 const API_BASE_URL = import.meta.env.PROD
   ? 'https://tia-backend-r331.onrender.com/api'
@@ -201,8 +202,10 @@ const Cart = () => {
   }, [isBriefItem]);
 
   // Load guest cart from localStorage
-  const loadGuestCart = useCallback(() => {
+  const loadGuestCart = useCallback(async () => {
     try {
+      // The reconcile below prices the bag from the current sale state.
+      await loadSaleSettings({ force: true });
       const guestCart = localStorage.getItem('guestCart');
       if (guestCart) {
         const rawParsedCart = JSON.parse(guestCart);
@@ -312,7 +315,7 @@ const Cart = () => {
       const token = getToken();
       if (!token) {
         console.log('No token found, loading guest cart');
-        loadGuestCart();
+        await loadGuestCart();
         return;
       }
       
@@ -359,7 +362,7 @@ const Cart = () => {
           });
           if (err.response?.status === 401 || err.response?.status === 404 || err.message.includes('Could not determine user ID')) {
             console.log('Cart: Authentication failed or cart not found, falling back to guest cart');
-            loadGuestCart();
+            await loadGuestCart();
             return;
           }
           
@@ -372,7 +375,7 @@ const Cart = () => {
           // For other errors, fall back to guest cart instead of showing errors
           console.log('Cart: Max retries reached or non-retryable error, falling back to guest cart');
           setError('');
-          loadGuestCart();
+          await loadGuestCart();
         } finally {
           console.log('Cart fetch completed, setting loading to false');
           setIsCartLoading(false);

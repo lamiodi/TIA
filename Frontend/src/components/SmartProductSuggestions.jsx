@@ -9,11 +9,13 @@ import imgBlack from '../assets/im/IMG_6254.PNG';
 import imgGrey from '../assets/im/IMG_6255.PNG';
 import { getThumbnailUrl, getCardImageUrl } from '../utils/imageUtils';
 import { getSalePricing } from '../utils/salePricing';
+import { useSaleSettings } from '../context/SaleSettingsContext';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
 
-// Curated high-converting catalog with REAL database product and variant IDs
-const DEFAULT_SUGGESTIONS = [
+// Curated high-converting catalog with REAL database product and variant IDs.
+// Built on demand (not at module load) so its prices follow the current sale state.
+const buildDefaultSuggestions = () => [
   {
     id: 17,
     variant_id: 8,
@@ -188,8 +190,11 @@ export const SmartProductSuggestions = ({
     return () => { isMounted = false; };
   }, []);
 
+  // Subscribe to the storewide sale state so the fallback catalog re-prices when it changes
+  useSaleSettings();
+
   // Filter out current product if provided, using live catalog or curated catalog with real IDs
-  const activeCatalog = liveCatalog.length >= 3 ? liveCatalog : DEFAULT_SUGGESTIONS;
+  const activeCatalog = liveCatalog.length >= 3 ? liveCatalog : buildDefaultSuggestions();
   const recommendations = activeCatalog.filter(item => String(item.id) !== String(currentProductId));
 
   // Initialize bundle selections

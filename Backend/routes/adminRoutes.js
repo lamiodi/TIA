@@ -25,6 +25,7 @@ import {
 } from '../controllers/adminController.js';
 import { authenticateToken, requireAdmin } from '../middleware/authMiddleware.js';
 import { getMonthlyRecord, isValidMonth } from '../utils/monthlyRecord.js';
+import { updateSaleSettings } from '../controllers/saleSettingsController.js';
 
 const router = express.Router();
 
@@ -65,6 +66,9 @@ router.put('/discounts/:id', authenticateToken, requireAdmin, updateDiscount);
 router.delete('/discounts/:id', authenticateToken, requireAdmin, deleteDiscount);
 // Public route for coupon validation (no admin required)
 router.post('/discounts/validate', validateCoupon);
+
+// Storewide sale toggle
+router.put('/sale-settings', authenticateToken, requireAdmin, updateSaleSettings);
 
 
 

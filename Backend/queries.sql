@@ -282,6 +282,13 @@ CREATE TABLE public.sizes (
   updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT sizes_pkey PRIMARY KEY (id)
 );
+-- Created at runtime by utils/saleSettings.js (key/value store; "store_sale_active" = 'true' | 'false')
+CREATE TABLE public.store_settings (
+  key text NOT NULL,
+  value text NOT NULL,
+  updated_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT store_settings_pkey PRIMARY KEY (key)
+);
 CREATE TABLE public.users (
   id integer NOT NULL DEFAULT nextval('users_id_seq'::regclass),
   first_name character varying,

@@ -31,7 +31,8 @@ import SmartProductSuggestions from "../components/SmartProductSuggestions"
 import { toastSuccess, toastError } from "../utils/toastConfig"
 import ProductSchema from "../components/ProductSchema"
 import { getDetailImageUrl, optimizeCloudinaryVideoUrl } from "../utils/imageUtils"
-import { SALE_ACTIVE, SALE_DISCOUNT_PERCENT, applySaleDiscount } from "../utils/salePricing"
+import { applySaleDiscount } from "../utils/salePricing"
+import { useSaleSettings } from "../context/SaleSettingsContext"
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "https://tia-backend-r331.onrender.com"
 
 const ProductVideoPlayer = ({ videoUrl, name, isAllSoldOut }) => {
@@ -164,6 +165,8 @@ const ProductDetails = () => {
   const [selectedBundleVariants, setSelectedBundleVariants] = useState({})
   const [isAddingToCart, setIsAddingToCart] = useState(false)
   const [isGuest, setIsGuest] = useState(false)
+  // Storewide sale state (admin toggle); re-renders this page when it changes
+  const { saleActive, discountPercent } = useSaleSettings()
   const colorMap = {
     Black: "#000000",
     White: "#FFFFFF",
@@ -639,7 +642,7 @@ const ProductDetails = () => {
               price: effectiveUnitPrice,
               original_price: originalBasePrice,
               is_on_sale: isSaleEligible,
-              discount_percentage: isSaleEligible ? SALE_DISCOUNT_PERCENT : 0,
+              discount_percentage: isSaleEligible ? discountPercent : 0,
               stock_quantity: selectedSizeObj.stock_quantity,
               is_product: true,
               is_preorder: isPreorderActive,
@@ -729,7 +732,7 @@ const ProductDetails = () => {
               price: effectiveUnitPrice,
               original_price: originalBasePrice,
               is_on_sale: isSaleEligible,
-              discount_percentage: isSaleEligible ? SALE_DISCOUNT_PERCENT : 0,
+              discount_percentage: isSaleEligible ? discountPercent : 0,
               is_product: false,
               items: selectedItems.map((item) => ({
                 variant_id: item.variantId,
@@ -789,7 +792,7 @@ const ProductDetails = () => {
     if (!productData || productData.type !== "bundle") return 0
     const orig = getBundleOriginalPrice()
     const cachedSoldOut = Boolean(allBundleData[bundleType]?.is_sold_out ?? productData.data.is_sold_out)
-    return SALE_ACTIVE && !cachedSoldOut && orig > 0 ? applySaleDiscount(orig) : orig
+    return saleActive && !cachedSoldOut && orig > 0 ? applySaleDiscount(orig) : orig
   }
   if (loading || contextLoading || authLoading) {
     return (
@@ -1002,7 +1005,7 @@ const ProductDetails = () => {
     : bundleStatus.isPreorder;
 
   const isSaleEligible =
-    SALE_ACTIVE &&
+    saleActive &&
     !isAllSoldOut &&
     !isPreorderActive &&
     !(isProduct && isSelectedSizeOutOfStock) &&
@@ -1217,7 +1220,7 @@ const ProductDetails = () => {
                           })}
                         </p>
                         <span className="bg-red-600 text-white text-xs font-bold px-2.5 py-0.5 rounded-full font-Manrope uppercase tracking-wider">
-                          {SALE_DISCOUNT_PERCENT}% OFF
+                          {discountPercent}% OFF
                         </span>
                       </>
                     )}

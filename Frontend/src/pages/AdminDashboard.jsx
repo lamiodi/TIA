@@ -18,6 +18,7 @@ import { toast } from 'react-toastify';
 import InventoryManager from '../components/InventoryManager';
 import BundleCreator from '../components/BundleCreator';
 import AdminUploader from '../components/AdminUploader';
+import AdminSaleSettings from '../components/AdminSaleSettings';
 import Orders from '../components/Orders';
 import Customers from '../components/Customers';
 import AdminNewsletterDashboard from '../components/AdminNewsletterDashboard';
@@ -216,6 +217,7 @@ const AdminDashboard = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <AdminUploader />
         <BundleCreator />
+        <AdminSaleSettings />
         {/* AdminDiscounts removed from here */}
       </div>
     </div>

@@ -7,6 +7,7 @@ import { CurrencyContext } from '../pages/CurrencyContext';
 import imgWhite from '../assets/im/IMG_6222.PNG';
 import { getCardImageUrl, optimizeCloudinaryVideoUrl } from '../utils/imageUtils';
 import { getSalePricing, resolveDisplayPricing } from '../utils/salePricing';
+import { useSaleSettings } from '../context/SaleSettingsContext';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://tia-backend-r331.onrender.com';
 
@@ -117,6 +118,9 @@ const ProductGrid = () => {
     fetchProducts();
   }, [fetchProducts]);
 
+  // Storewide sale state (admin toggle); re-prices the promo card when it changes
+  const { saleActive } = useSaleSettings();
+
   const displayedProducts = useMemo(() => {
     let baseProducts = products.slice(0, page * itemsPerPage);
     
@@ -126,7 +130,9 @@ const ProductGrid = () => {
     
     // Keep only the All White 5-in-1 promo card
     const promoSoldOut = Boolean(bundleProduct?.is_sold_out);
-    const promoPricing = getSalePricing(98000, { isSoldOut: promoSoldOut });
+    const promoPricing = saleActive
+      ? getSalePricing(98000, { isSoldOut: promoSoldOut })
+      : { price: 98000, original_price: 98000, discount_percentage: 0, is_on_sale: false };
     const promoCards = bundleId ? [
       {
         id: bundleId,
@@ -150,7 +156,7 @@ const ProductGrid = () => {
     }
     
     return baseProducts;
-  }, [products, page, filter]);
+  }, [products, page, filter, saleActive]);
 
   const hasMoreProducts = page * itemsPerPage < products.length;
 

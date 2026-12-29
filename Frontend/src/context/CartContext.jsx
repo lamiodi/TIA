@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useAuth } from './AuthContext';
 import { CurrencyContext } from '../pages/CurrencyContext';
 import { reconcileGuestCartSalePricing } from '../utils/salePricing';
+import { loadSaleSettings } from './SaleSettingsContext';
 
 const API_BASE_URL = import.meta.env.PROD
   ? 'https://tia-backend-r331.onrender.com/api'
@@ -123,8 +124,10 @@ export const CartProvider = ({ children }) => {
   );
 
   // Load guest cart
-  const loadGuestCart = useCallback(() => {
+  const loadGuestCart = useCallback(async () => {
     try {
+      // The reconcile below prices the bag from the current sale state.
+      await loadSaleSettings();
       const guestCartStr = localStorage.getItem('guestCart');
       if (guestCartStr) {
         const rawParsed = JSON.parse(guestCartStr);
@@ -173,7 +176,7 @@ export const CartProvider = ({ children }) => {
 
     const token = getToken();
     if (!token) {
-      loadGuestCart();
+      await loadGuestCart();
       isFetchingRef.current = false;
       return;
     }
@@ -183,7 +186,7 @@ export const CartProvider = ({ children }) => {
     try {
       const userId = getUserId();
       if (!userId) {
-        loadGuestCart();
+        await loadGuestCart();
         return;
       }
 
@@ -204,10 +207,10 @@ export const CartProvider = ({ children }) => {
         setCart({ ...res.data, warning });
         setIsGuest(false);
       } else {
-        loadGuestCart();
+        await loadGuestCart();
       }
     } catch {
-      loadGuestCart();
+      await loadGuestCart();
     } finally {
       setIsCartLoading(false);
       isFetchingRef.current = false;

@@ -13,6 +13,7 @@ import SmoothScroll from './components/SmoothScroll';
 import ScrollProgress from './components/ScrollProgress';
 import ScrollToTop from './components/ScrollToTop';
 import { CartProvider } from './context/CartContext';
+import { SaleSettingsProvider } from './context/SaleSettingsContext';
 import CartDrawer from './components/CartDrawer';
 
 // Route-level lazy loading for performance and speed
@@ -75,45 +76,47 @@ const PageSkeleton = () => (
 function App() {
   return (
     <AuthProvider>
-      <CurrencyProvider>
-        <CartProvider>
-          <AdminAuthProvider>
-            <SmoothScroll>
-              <ScrollProgress />
-              <ScrollToTop />
-              <CartDrawer />
-              <Suspense fallback={<PageSkeleton />}>
-                <Routes>
-                  <Route path="/search" element={<SearchResults />} />
-                  <Route path="/home" element={<LandingPage />} />
-                  <Route path="/shop" element={<ShopAllPage />} />
-                  <Route path="/product/:id" element={<ProductDetails />} />
-                  <Route path="/bundle/:id" element={<ProductDetails />} />
-                  <Route path="/login" element={<LoginPage />} />
-                  <Route path="/signup" element={<Signup />} />
-                  <Route path="/forgot-password" element={<ForgotPassword />} />
-                  <Route path="/reset-password/:token" element={<ResetPassword />} />
-                  <Route path="/more" element={<MorePage />} />
-                  <Route path="/help" element={<HelpPage />} />
-                  <Route path="/" element={<LandingPage />} />
-                  <Route path="/cart" element={<CartErrorBoundary><Cart /></CartErrorBoundary>} />
-                  <Route path="/orders" element={<ProtectedRoute><UserOrders /></ProtectedRoute>} />
-                  <Route path="/checkout" element={<Checkoutprocess />} />
-                  <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
-                  <Route path="/thank-you" element={<ThankYou />} />
-                  <Route path="/delivery-fee-thank-you" element={<DeliveryFeeThankYou />} />
-                  <Route path="/gift-cards" element={<GiftCardPage />} />
+      <SaleSettingsProvider>
+        <CurrencyProvider>
+          <CartProvider>
+            <AdminAuthProvider>
+              <SmoothScroll>
+                <ScrollProgress />
+                <ScrollToTop />
+                <CartDrawer />
+                <Suspense fallback={<PageSkeleton />}>
+                  <Routes>
+                    <Route path="/search" element={<SearchResults />} />
+                    <Route path="/home" element={<LandingPage />} />
+                    <Route path="/shop" element={<ShopAllPage />} />
+                    <Route path="/product/:id" element={<ProductDetails />} />
+                    <Route path="/bundle/:id" element={<ProductDetails />} />
+                    <Route path="/login" element={<LoginPage />} />
+                    <Route path="/signup" element={<Signup />} />
+                    <Route path="/forgot-password" element={<ForgotPassword />} />
+                    <Route path="/reset-password/:token" element={<ResetPassword />} />
+                    <Route path="/more" element={<MorePage />} />
+                    <Route path="/help" element={<HelpPage />} />
+                    <Route path="/" element={<LandingPage />} />
+                    <Route path="/cart" element={<CartErrorBoundary><Cart /></CartErrorBoundary>} />
+                    <Route path="/orders" element={<ProtectedRoute><UserOrders /></ProtectedRoute>} />
+                    <Route path="/checkout" element={<Checkoutprocess />} />
+                    <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
+                    <Route path="/thank-you" element={<ThankYou />} />
+                    <Route path="/delivery-fee-thank-you" element={<DeliveryFeeThankYou />} />
+                    <Route path="/gift-cards" element={<GiftCardPage />} />
 
-                  <Route path="/admin/login" element={<AdminLogin />} />
-                  <Route path="/admin/dashboard" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
-                </Routes>
-              </Suspense>
-            </SmoothScroll>
-            {/* Themed Shadcn Sonner notification matching the brand color palette */}
-            <Toaster />
-          </AdminAuthProvider>
-        </CartProvider>
-      </CurrencyProvider>
+                    <Route path="/admin/login" element={<AdminLogin />} />
+                    <Route path="/admin/dashboard" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
+                  </Routes>
+                </Suspense>
+              </SmoothScroll>
+              {/* Themed Shadcn Sonner notification matching the brand color palette */}
+              <Toaster />
+            </AdminAuthProvider>
+          </CartProvider>
+        </CurrencyProvider>
+      </SaleSettingsProvider>
     </AuthProvider>
   );
 }
